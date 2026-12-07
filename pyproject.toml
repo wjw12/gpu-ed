@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpu-ed"
+version = "0.1.0"
+description = "GPU exact-diagonalisation solver for real singlet-Nambu plaquette impurity problems"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "gpu-ed contributors" }]
+keywords = ["exact-diagonalization", "impurity-solver", "cluster-dmft", "gpu", "cupy"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "numpy>=2.0,<3",
+    "scipy>=1.14",
+]
+
+[project.optional-dependencies]
+cuda12 = ["cupy-cuda12x>=14,<15"]
+cuda13 = ["cupy-cuda13x>=14,<15"]
+test = ["pytest>=7"]
+
+[project.scripts]
+gpu-ed-solve = "gpu_ed.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
