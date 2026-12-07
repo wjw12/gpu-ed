@@ -60,7 +60,11 @@ def read_pyqcm(path):
 def from_nambu(ns, nb, sites, T, inter):
     """Impurity from PyQCM's Nambu matrix (order [cluster up, cluster down-hole, bath up, bath
     down-hole]) and its interaction list (i, j, U), as in write_impurity_problem."""
-    T = np.asarray(T, float)
+    if np.any(np.imag(T) != 0):
+        raise ValueError('complex hopping or pairing is unsupported')
+    if ns != 4 or nb < 0 or np.shape(T) != (2*(ns + nb),) * 2 or not np.isfinite(T).all():
+        raise ValueError('expected a finite plaquette Nambu matrix of dimension 2*(ns+nb)')
+    T = np.asarray(np.real(T), float)
     if np.abs(T - T.T).max() > 1e-12:
         raise ValueError('Nambu matrix is not symmetric')
     M = ns + nb
@@ -71,8 +75,10 @@ def from_nambu(ns, nb, sites, T, inter):
     delta = T[np.ix_(up, dh)]
     U = np.zeros(ns)
     for a, b, v in inter:
+        if not np.isfinite([a, b, v]).all() or a != int(a) or b != int(b):
+            raise ValueError('invalid interaction triple')
         a, b, v = int(a), int(b), float(v)
-        if not (a < ns and b == a + M):
+        if not (0 <= a < ns and b == a + M):
             raise ValueError(f'interaction ({a},{b}) is not on-site Hubbard on a cluster site')
         U[a] += v
     return Impurity(ns, nb, h_up, h_dn, delta, U, sites)

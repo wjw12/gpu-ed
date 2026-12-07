@@ -1,6 +1,6 @@
 """Table-driven matrix-free Hamiltonian on the GPU, for one vector or a block of two.
 
-Same operator and Fock ordering as `kernels.py` (the reference implementation).
+Same operator and Fock ordering as the independent reference implementation in `kernels.py`.
 What changes is only how each term is found:
 - one-spin hops c+_a c_b conserve (n, label) of their string, and their sign depends on that
   string only. They are tabulated once over all 2^M strings as CSR lists of (rank of the image,
@@ -14,7 +14,7 @@ What changes is only how each term is found:
 A block of NV = 2 vectors is stored interleaved, x[(index) * 2 + v], so one index computation
 serves both vectors (band Lanczos of the Nambu pair).
 
-Epilogues. The same body, with the product in registers, can also: give the per-row parts of
+Fused epilogues. The same body, with the product in registers, can also: give the per-row parts of
 X^T H X for a block of two (band Lanczos A = Q^T HQ without a separate pass); give y = c H w and
 the per-row parts of <c w|y> (ground state, pass 1); or form the next Lanczos vector of pass 2 and
 add it to the Ritz vector. The product itself is computed by unchanged code in every mode.
@@ -32,9 +32,18 @@ __device__ __forceinline__ ll idx(ll u, ll d, const ll* soff, const int* cnt, co
     return soff[n * 4 + l] + (ll)rank[u] * cnt[(n - S) * 4 + (l ^ R)] + rank[d];
 }
 
-// Arguments of the epilogues. part: per-row sums; wm: previous Lanczos vector, overwritten by the
+// Both Nambu columns at a target index occupy one naturally aligned record.
+template<int NV>
+__device__ __forceinline__ void add_hop(double (&acc)[NV], const double* x, ll t, double h) {
+    if (NV == 2 && (reinterpret_cast<unsigned long long>(x) & 15ULL) == 0) {
+        const double2 v = reinterpret_cast<const double2*>(x)[t];
+        acc[0] += h*v.x; acc[1] += h*v.y;
+    } else for (int v=0; v<NV; ++v) acc[v] += h*x[t*NV+v];
+}
+
+// Arguments of the fused epilogues. part: per-row sums; wm: previous Lanczos vector, overwritten by the
 // next; psi: Ritz vector being accumulated.
-struct Ext { double c, ac, bc, sc; double* part; double* wm; double* psi; };
+struct Ext { double c, ac, bc, sc; double* part; double* wm; double* psi; const double* block; const int* image; const int* signs; int phase; };
 
 // Sum over the block of P values per thread, in a fixed order: shuffles within each warp, then the
 // warps in order. out[m] gets the sum of s[m].
@@ -82,6 +91,13 @@ __device__ __forceinline__ void hmul_body(
     const int doff = row_doff[k];
     const int nu = __popcll(u); const int ru = rank[u];
     const ll wmask = (1LL << wbits) - 1;
+    ll mirror_base=0;
+    int up_sign=0;
+    if (MODE == 7 || MODE == 9) {
+        int ui=ex.image[u], li=lof[ui];
+        mirror_base=soff[4*nu+li]+(ll)rank[ui]*cnt[4*(nu-S)+(li^R)];
+        up_sign=ex.signs[u]^((nu-S)&1);
+    }
     const int ulow = (int)(u & wmask);
     const int e0 = up_ptr[u], e1 = up_ptr[u + 1];
     const double du_u = du[u];
@@ -105,8 +121,8 @@ __device__ __forceinline__ void hmul_body(
         pflag[q] = f | (sg << 2);
     }
     __syncthreads();
-    double red[NV * NV];
-    for (int m = 0; m < NV * NV; ++m) red[m] = 0.0;
+    double red[MODE == 5 ? 8 : ((MODE == 7 || MODE == 9) ? 2 : NV * NV)];
+    for (int m = 0; m < (MODE == 5 ? 8 : ((MODE == 7 || MODE == 9) ? 2 : NV * NV)); ++m) red[m] = 0.0;
     for (int j = threadIdx.x; j < len; j += blockDim.x) {
         const ll d = dmem[doff + j];
         const ll me = start + j;
@@ -116,16 +132,20 @@ __device__ __forceinline__ void hmul_body(
         for (int v = 0; v < NV; ++v) { xm[v] = x[me * NV + v]; acc[v] = dg * xm[v]; }
         for (int e = e0; e < e1; ++e) {                                   // up hops
             const ll t = me + (ll)(up_tgt[e] - ru) * len; const double h = up_val[e];
-            for (int v = 0; v < NV; ++v) acc[v] += h * x[t * NV + v];
+            add_hop<NV>(acc, x, t, h);
         }
-        for (int e = dn_ptr[d], f = dn_ptr[d + 1]; e < f; ++e) {          // down hops
+        const int flat = doff + j;
+        const int neighbors = dn_ptr[flat];
+        const int first = dn_ptr[(1LL << maxn) + (flat >> 5)] + (flat & 31);
+        for (int hslot = 0; hslot < neighbors; ++hslot) {
+            const int e = first + hslot * 32;
             const ll t = start + dn_tgt[e]; const double h = dn_val[e];
-            for (int v = 0; v < NV; ++v) acc[v] += h * x[t * NV + v];
+            add_hop<NV>(acc, x, t, h);
         }
         for (int e = w_ptr[ws], f = w_ptr[ws + 1]; e < f; ++e) {          // two-body, off-diagonal
             const ll d2 = (d & ~wmask) | w_td[e];
             const ll t = wbase[w_tu[e]] + rank[d2]; const double h = w_val[e];
-            for (int v = 0; v < NV; ++v) acc[v] += h * x[t * NV + v];
+            add_hop<NV>(acc, x, t, h);
         }
         for (int q = 0; q < npr; ++q) {                                   // pairing
             const int f = pflag[q] & 3; const int b = pb[q];
@@ -136,16 +156,39 @@ __device__ __forceinline__ void hmul_body(
             else continue;
             const ll t = pbase[q] + rank[d2];
             const double h = ((pflag[q] >> 2) ^ par(below(d, b))) ? -pg[q] : pg[q];
-            for (int v = 0; v < NV; ++v) acc[v] += h * x[t * NV + v];
+            add_hop<NV>(acc, x, t, h);
+        }
+        if (MODE == 7 || MODE == 9) {
+            double mate=x[mirror_base+rank[ex.image[d]]];
+            double reflected=(up_sign^ex.signs[d]) ? -ex.phase*mate : ex.phase*mate;
+            red[0]+=0.5*(xm[0]+reflected)*acc[0];
+            red[1]+=0.5*(xm[0]-reflected)*acc[0];
+            if (MODE == 7) y[me]=acc[0];
+            if (MODE == 9) ex.wm[me]=acc[0]-ex.wm[me];
+        }
+        if (MODE == 5) {
+            const double* c=ex.block;
+            double q0=xm[0]*c[0]+xm[1]*c[2], q1=xm[0]*c[1]+xm[1]*c[3];
+            double h0=acc[0]*c[0]+acc[1]*c[2], h1=acc[0]*c[1]+acc[1]*c[3];
+            double o0=ex.wm[2*me], o1=ex.wm[2*me+1];
+            ex.wm[2*me]=h0-(o0*c[4]+o1*c[6]);
+            ex.wm[2*me+1]=h1-(o0*c[5]+o1*c[7]);
+            red[0]+=q0*h0; red[1]+=q0*h1; red[2]+=q1*h0; red[3]+=q1*h1;
+            red[4]+=q0*q0; red[5]+=q0*q1; red[6]+=q1*q0; red[7]+=q1*q1;
         }
         if (MODE == 0 || MODE == 1)
             for (int v = 0; v < NV; ++v) y[me * NV + v] = acc[v];
         if (MODE == 1)
             for (int l = 0; l < NV; ++l) for (int k2 = 0; k2 < NV; ++k2) red[l * NV + k2] += xm[l] * acc[k2];
-        if (MODE == 2) {
+        if (MODE == 2 || MODE == 4) {
             const double yv = __dmul_rn(ex.c, acc[0]);
-            y[me] = yv;
+            if (MODE == 2) y[me] = yv;
+            if (MODE == 4) ex.wm[me] = yv - ex.bc*ex.wm[me];
             red[0] += __dmul_rn(ex.c, xm[0]) * yv;
+        }
+        if (MODE == 6) {
+            double r=acc[0]-ex.ac*xm[0];
+            red[0]+=r*r;
         }
         if (MODE == 3) {
             double t = __dsub_rn(__dmul_rn(ex.c, acc[0]), __dmul_rn(ex.ac, xm[0]));
@@ -154,7 +197,9 @@ __device__ __forceinline__ void hmul_body(
             ex.psi[me] = fma(ex.sc, t, ex.psi[me]);
         }
     }
-    if (MODE == 1 || MODE == 2) block_sum<NV * NV>(red, ex.part + (ll)k * (NV * NV));
+    if (MODE == 7 || MODE == 9) block_sum<2>(red,ex.part+(ll)k*2);
+    if (MODE == 5) block_sum<8>(red,ex.part+(ll)k*8);
+    if (MODE == 1 || MODE == 2 || MODE == 4 || MODE == 6) block_sum<NV * NV>(red, ex.part + (ll)k * (NV * NV));
 }
 #define HM_ARGS \
     const ll* __restrict__ row_u, const ll* __restrict__ row_start, const int* __restrict__ row_len, \
@@ -185,6 +230,28 @@ extern "C" __global__ void hmul_dot1(const double* __restrict__ x, double* __res
     const Ext e = {c, 0.0, 0.0, 0.0, part, nullptr, nullptr};
     hmul_body<1, 2>(x, y, HM_PASS, e);
 }
+extern "C" __global__ void hmul_parity(const double* x, double* y, HM_ARGS,
+ const int* image,const int* signs,int phase,double* part) {
+    const Ext e={0.,0.,0.,0.,part,nullptr,nullptr,nullptr,image,signs,phase};
+    hmul_body<1,7>(x,y,HM_PASS,e);
+}
+extern "C" __global__ void hmul_parity_residual(const double* x, HM_ARGS, double* prev,
+ const int* image,const int* signs,int phase,double* part) {
+    const Ext e={0.,0.,0.,0.,part,prev,nullptr,nullptr,image,signs,phase};
+    hmul_body<1,9>(x,nullptr,HM_PASS,e);
+}
+extern "C" __global__ void hmul_error(const double* x, HM_ARGS, double energy, double* part) {
+    const Ext e={0.,energy,0.,0.,part,nullptr,nullptr,nullptr};
+    hmul_body<1,6>(x,nullptr,HM_PASS,e);
+}
+extern "C" __global__ void hmul_advance(const double* x, HM_ARGS, double* prev, const double* coef, double* part) {
+    const Ext e={0.,0.,0.,0.,part,prev,nullptr,coef};
+    hmul_body<2,5>(x,nullptr,HM_PASS,e);
+}
+extern "C" __global__ void hmul_residual1(const double* x, HM_ARGS, double c, double bc, double* wm, double* part) {
+    const Ext e={c,0.,bc,0.,part,wm,nullptr};
+    hmul_body<1,4>(x,nullptr,HM_PASS,e);
+}
 extern "C" __global__ void hmul_step1(const double* __restrict__ x, HM_ARGS, double c, double ac, double bc, double sc,
                                       double* wm, double* psi) {
     const Ext e = {c, ac, bc, sc, nullptr, wm, psi};
@@ -203,8 +270,8 @@ def _kernel(name):
 
 
 def _rowsum(part, p):
-    """Sum of per-row parts (nrows, p) in a fixed order (NumPy's pairwise sum of each column)."""
-    return np.ascontiguousarray(cp.asnumpy(part).reshape(-1, p).T).sum(axis=1)
+    """Reduce the row partials on device and transfer only the p FP64 results."""
+    return cp.asnumpy(part.reshape(-1, p).sum(axis=0))
 
 
 def _parity_below(s, a):
@@ -232,7 +299,32 @@ def hop_tables(h, rank, M, tol):
     val = np.concatenate(val) if val else np.zeros(0)
     order = np.argsort(src, kind='stable')
     ptr = np.zeros((1 << M) + 1, np.int64); np.add.at(ptr, src + 1, 1); ptr = np.cumsum(ptr)
+    if ptr[-1] > np.iinfo(np.int32).max:
+        raise OverflowError("single-spin neighbor table exceeds 32-bit indexing")
     return diag, ptr.astype(np.int32), tgt[order].astype(np.int32), val[order]
+
+
+def warp_sliced_hops(csr, members):
+    """SELL-32 in down-class traversal order; preserve each state's CSR term order."""
+    ptr, target, coeff = csr
+    warp = 32
+    lengths = np.diff(ptr)[members]
+    padded = np.pad(lengths, (0, -len(lengths) % warp))
+    widths = padded.reshape(-1, warp).max(axis=1)
+    offsets = np.r_[0, np.cumsum(widths, dtype=np.int64) * warp]
+    if offsets[-1] > np.iinfo(np.int32).max:
+        raise OverflowError("down-spin neighbor table exceeds 32-bit indexing")
+    tgt = np.zeros(offsets[-1], dtype=target.dtype)
+    val = np.zeros(offsets[-1], dtype=coeff.dtype)
+    order = np.arange(len(members))
+    first = offsets[order // warp] + order % warp
+    for slot in range(lengths.max(initial=0)):
+        mask = lengths > slot
+        src = ptr[members[mask]] + slot
+        dst = first[mask] + slot * warp
+        tgt[dst] = target[src]
+        val[dst] = coeff[src]
+    return np.concatenate([lengths, offsets[:-1]]).astype(np.int32), tgt, val
 
 
 def two_body_tables(W, wbits):
@@ -283,6 +375,9 @@ class FastMatrixFree:
         rank = basis.rank
         du, *up = hop_tables(model.h_up, rank, M, tol)
         dd, *dn = hop_tables(model.h_dn, rank, M, tol)
+        members = np.concatenate([basis.members[n, l] for n in range(M + 1) for l in range(4)])
+        dn_entries = len(dn[1])
+        dn = warp_sliced_hops(dn, members)
         wbits = 1 + max(max(t[:4]) for t in model.W) if model.W else 1
         if wbits > 6:
             raise ValueError('two-body term must act on the lowest six orbitals')
@@ -292,7 +387,7 @@ class FastMatrixFree:
                        np.int32(wbits), np.int32(M), np.int32(ref.pr[0]), *ref.pr[1:])
         if ref.pr[0] > 64:
             raise ValueError('more than 64 pairing terms')
-        self.stats = dict(up_entries=len(up[1]), dn_entries=len(dn[1]), w_entries=len(wt[3]), wbits=wbits)
+        self.stats = dict(up_entries=len(up[1]), dn_entries=dn_entries, dn_padded_entries=len(dn[1]), w_entries=len(wt[3]), wbits=wbits)
 
     def factory(self, sector):
         """mv(x) = H x, with fused epilogues as attributes:
@@ -326,9 +421,43 @@ class FastMatrixFree:
             _kernel('hmul_dot1')(grid, blk, (w, y) + head + self.tables + (np.float64(c), part))
             return float(_rowsum(part, 1)[0])
 
+        def parity_dot(w, image, signs, phase):
+            y=cp.empty_like(w)
+            part=cp.empty((nrows,2))
+            _kernel('hmul_parity')(grid,blk,(w,y)+head+self.tables+(image,signs,np.int32(phase),part))
+            return y,_rowsum(part,2)
+
+        def parity_residual(w, prev, image, signs, phase):
+            part = cp.empty((nrows, 2))
+            _kernel('hmul_parity_residual')(grid, blk, (w,) + head + self.tables +
+                                           (prev, image, signs, np.int32(phase), part))
+            return _rowsum(part, 2)
+
+        def eigen_error(w, energy):
+            part = cp.empty(nrows)
+            _kernel('hmul_error')(grid, blk, (w,) + head + self.tables + (np.float64(energy),part))
+            return float(np.sqrt(_rowsum(part,1)[0]))
+
+        def advance(w, prev, c, prev_b):
+            coef=cp.asarray(np.stack([c,prev_b]))
+            part=cp.empty((nrows,8))
+            _kernel('hmul_advance')(grid,blk,(w,)+head+self.tables+(prev,coef,part))
+            return _rowsum(part,8).reshape(2,2,2)
+
+        def residual(w, wm, c, bc):
+            part = cp.empty(nrows)
+            _kernel('hmul_residual1')(grid, blk, (w,) + head + self.tables +
+                                     (np.float64(c), np.float64(bc), wm, part))
+            return float(_rowsum(part, 1)[0])
+
         def step(w, wm, psi, c, ac, bc, sc):
             _kernel('hmul_step1')(grid, blk, (w,) + head + self.tables +
                                   (np.float64(c), np.float64(ac), np.float64(bc), np.float64(sc), wm, psi))
 
+        mv.parity_residual = parity_residual
+        mv.parity_dot = parity_dot
+        mv.eigen_error = eigen_error
+        mv.advance = advance
+        mv.residual = residual
         mv.gram, mv.dot, mv.step = gram, dot, step
         return mv

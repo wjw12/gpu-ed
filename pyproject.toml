@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gpu-ed"
-version = "0.1.0"
+version = "0.2.0"
 description = "GPU exact-diagonalisation solver for real singlet-Nambu plaquette impurity problems"
 readme = "README.md"
 requires-python = ">=3.10"

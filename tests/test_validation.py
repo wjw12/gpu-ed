@@ -108,11 +108,15 @@ def test_npz_roundtrip_and_cli(tmp_path):
     assert np.array_equal(back.U, imp.U)
     assert back.bath_labels == imp.bath_labels
 
-    rc = cli_main([str(problem), str(solution), '--engine', 'fast', '--tol', '1e-10', '--nmax', '300'])
+    rc = cli_main([str(problem), str(solution), '--engine', 'fast', '--tol', '1e-10', '--nmax', '300',
+                   '--preconditioned', '--bath-rotation', '--staged-block', '--staged-fraction', '0'])
     assert rc == 0
     out = np.load(solution)
     assert bool(out['converged'])
     assert abs(float(out['E0']) - (-4.125078392923164)) < 1e-9
+    assert str(out['ground_method']) == 'preconditioned'
+    assert bool(out['bath_rotation'])
     info = json.loads(str(out['info']))
     assert len(info) == 8
     assert all(x['converged'] for x in info)
+    assert any(x.get('paged') for x in info)

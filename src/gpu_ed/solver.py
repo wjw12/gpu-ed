@@ -99,7 +99,8 @@ def second_ritz(alphas, betas, ev, tol=1e-11):
       removed, to rounding: within 10 * eps * m * ||T||.
     A genuine level's distance from that reduced spectrum falls like its squared overlap with the
     start vector, about 1/dim for a random start, so a threshold tied to |E0| discards true levels
-    at large dimension; without the multiplicity rule, long runs lose E1 to its own ghost copies.
+    at large dimension; without the multiplicity rule, long runs lose E1 to its own
+    ghost copies.
     Resolution: a true level closer than tol * ||T|| to E0 is taken for a copy of E0 and not
     reported. The window scales with ||T||, not |E0|, because copies agree to rounding of ||T||."""
     if len(alphas) < 3:                       # too short for ghosts: the second Ritz value as it is
@@ -459,7 +460,7 @@ def band_lanczos_block(matvec, V, nmax=600, check=None, tol=1e-10, every=10, def
     """band_lanczos with the block kept as one (dim, p) array: one two-vector matvec per step,
     block products by cuBLAS and fused update kernels. Same recurrence, results and stopping rule.
     fused: the Gram matrices of the updated block come from the update passes themselves.
-    With fused: epilogue, A = Q^T HQ from the product's epilogue when the matvec has `gram`;
+    With fused epilogues, A = Q^T HQ comes from the product epilogue when the matvec has `gram`;
     cholqr_skip, see _orth_block (None: always two Cholesky QR passes).
     V is consumed: pass it without keeping a reference, or its memory stays allocated."""
     p_in = V.shape[1]
@@ -546,7 +547,7 @@ def cf_eval(b0sq, a, b, z):
     return b0sq / (z - a[0] - g)
 
 
-def lanczos_ground_fused(mv, dim, tol=1e-12, rtol=1e-10, maxit=1500, seed=7):
+def lanczos_ground_fused(mv, dim, tol=1e-12, rtol=1e-10, maxit=1500, seed=7, trial=None):
     """lanczos_ground_lowmem with fused vector passes. mv needs the fast engine's `dot` and `step`.
 
     Same start vector, recurrence and stopping rule; three vectors in memory in each pass. The
@@ -558,7 +559,11 @@ def lanczos_ground_fused(mv, dim, tol=1e-12, rtol=1e-10, maxit=1500, seed=7):
     explicit rounding intrinsics and the same scalar arguments, so pass 2 rebuilds pass 1's vectors
     bit for bit, as the unfused code does. Reductions are in fixed order."""
     def start():
-        v = cp.random.RandomState(seed).standard_normal(dim); return v / cp.linalg.norm(v)
+        v = cp.random.RandomState(seed).standard_normal(dim)
+        v /= cp.linalg.norm(v)
+        return v
+    if trial is not None:
+        start = trial
     alphas, betas = [], []
     w, wm, y = start(), cp.zeros(dim), cp.empty(dim)
     c, cm = 1.0, 1.0                       # scales of w (current) and wm (previous)
@@ -575,7 +580,7 @@ def lanczos_ground_fused(mv, dim, tol=1e-12, rtol=1e-10, maxit=1500, seed=7):
             E_old = ev[0]
         betas.append(b)
         w, wm = wm, w; cm, c = c, 1.0 / b
-    del y
+    del w, wm, y
     n = len(alphas)
     Tm = np.diag(alphas) + np.diag(betas[:n - 1], 1) + np.diag(betas[:n - 1], -1)
     ev, evec = np.linalg.eigh(Tm); s = evec[:, 0]
@@ -589,7 +594,10 @@ def lanczos_ground_fused(mv, dim, tol=1e-12, rtol=1e-10, maxit=1500, seed=7):
         w, wm = wm, w; cm, c = c, cn
     del w, wm
     psi /= cp.linalg.norm(psi)
-    r = float(cp.linalg.norm(mv(psi) - ev[0] * psi))
+    hpsi = mv(psi)
+    cp.ElementwiseKernel('float64 x, float64 e', 'float64 y', 'y -= e*x',
+                         'ritz_residual')(psi, ev[0], hpsi)
+    r = float(cp.linalg.norm(hpsi))
     return dict(E0=float(ev[0]), E1=second_ritz(alphas, betas[:n - 1], ev), psi=psi,
                 iterations=n, residual=r, converged=bool(r < 1e-8))
 
@@ -638,19 +646,32 @@ class Solver:
             self.mf = MatrixFree(self.model, self.basis)
         return self.mf
 
-    def ground_state(self, S=0, R=0, fused=True):
-        """fused: use lanczos_ground_fused where the engine has its kernels (fast engine)."""
+    def ground_state(self, S=0, R=0, fused=True, slater_start=False, preconditioned=False):
+        """fused: lanczos_ground_fused where the engine provides the fused kernels (fast engine)."""
         t = time.perf_counter()
         sec = Sector(self.basis, S, R)
         mv = self.factory(sec)
-        if self.engine == 'sparse':
+        trial = None
+        if preconditioned:
+            if self.engine != 'fast':
+                raise ValueError('the preconditioned ground solver requires the fast engine')
+            from .preconditioned import ground
+            res = ground(self, sec)
+        elif self.engine == 'sparse':
             res = lanczos_ground(mv, sec.dim)
         elif fused and hasattr(mv, 'step'):
-            res = lanczos_ground_fused(mv, sec.dim)
+            if slater_start:
+                from .slater import trial_start
+                trial = trial_start(self, sec)
+            res = lanczos_ground_fused(mv, sec.dim, trial=trial)
         else:
             res = lanczos_ground_lowmem(mv, sec.dim)
         cp.cuda.Device().synchronize()
         self.timing['ground_state'] = time.perf_counter() - t
+        res.setdefault('slater_start_used', trial is not None)
+        if trial is not None:
+            # The ground residual does not certify excited states from a biased seed.
+            res['trial_next_ritz'], res['E1'] = res['E1'], None
         self.gs_sector, self.gs = sec, res
         if not res['converged']:
             raise RuntimeError(f'ground state not converged: residual {res["residual"]:.2e} after {res["iterations"]} iterations')
@@ -717,7 +738,8 @@ class Solver:
         return rec, mf.spin_flip_combine(psi, g, eps, 1.0 / max(dm, dp))   # |psi + eps R psi| = max(dm, dp)
 
     def lehmann(self, check_freqs=(0.05, 0.2, 1.0, 5.0), real_grid=None, eta=None, tol=1e-10,
-                nmax=600, every=10, fused=True, spin_flip='auto', **band):
+                nmax=600, every=10, fused=True, spin_flip='auto', axis_exchange=True, parity_chains=True,
+                two_blocks=True, staged_block=False, staged_fraction=None, pinned_host=True, host_limit=None, **band):
         """Lehmann form of the Nambu cluster Green function by band Lanczos, one block of two
         vectors per irrep and per particle/hole part.
 
@@ -736,9 +758,18 @@ class Solver:
         particle part at the mirror point -conj(z) + E0, conjugated, so the particle part is also
         checked there; with Matsubara points and a grid symmetric about 0 these are the same points
         and the stopping rule stops where the hole part's own would. spin_flip=False: both
-        parts computed from psi, as before. band: further options of band_lanczos_block."""
+        parts computed separately in every irrep. axis_exchange reuses the x-odd block for
+        the y-odd irrep after exact Hamiltonian symmetry and projected-state checks. staged_block
+        uses the host-staged two-column recurrence; staged_fraction caps its device-resident prefix
+        and host_limit is in bytes. band: further options of band_lanczos_block."""
+        if nmax < 1 or every < 1 or not np.isfinite(tol):
+            raise ValueError('expected positive iteration count and interval, and a finite tolerance')
         if spin_flip not in ('auto', False):
             raise ValueError("spin_flip must be 'auto' or False")
+        if staged_fraction is not None and not 0.0 <= staged_fraction <= 1.0:
+            raise ValueError('staged_fraction must be in [0, 1]')
+        if host_limit is not None and host_limit < 0:
+            raise ValueError('host_limit must be nonnegative')
         t = time.perf_counter()
         ns, E0, psi, g = self.imp.ns, self.gs['E0'], self.gs['psi'], self.gs_sector
         sf = dict(mode=spin_flip, used=False)
@@ -753,7 +784,30 @@ class Solver:
             zs += [w + 1j * eta for w in real_grid]
         phi = self.model.O[:ns, :4]
         Ws, Qs, info, blocks = [], [], [], {}
+        exchange = None
+        if axis_exchange and spin_flip is not False and self.engine == 'fast':
+            from .exchange import exchange_state
+            try:
+                result = exchange_state(self, psi)
+            except cp.cuda.memory.OutOfMemoryError:
+                result = None
+            if result is not None:
+                psi, exchange = result
+            del result
+            # The projection's full-size scratch can otherwise displace live
+            # band vectors from device-local memory on a managed-memory driver.
+            if exchange is not None:
+                cp.get_default_memory_pool().free_all_blocks()
         for a in range(4):
+            if a == 2 and exchange is not None:
+                w, q = blocks[1]
+                q = q * np.array([1., exchange['gauge']])
+                blocks[a] = (w.copy(), q)
+                Ws.append(w)
+                Qs.append(np.concatenate([np.outer(q[:,0],phi[:,a]), np.outer(q[:,1],phi[:,a])], axis=1))
+                info.extend([dict(row, irrep=a, derived=True, exchange_from=1)
+                             for row in info if row['irrep'] == 1])
+                continue
             rp = None
             for part, S, ops in (('particle', g.S + 1, (('c+', 'up'), ('c', 'dn'))),
                                  ('hole', g.S - 1, (('c', 'up'), ('c+', 'dn')))):
@@ -769,11 +823,44 @@ class Solver:
                         # grid symmetric about 0, so the stopping step is unchanged there)
                         check += [-z.conjugate() + E0 for z in zs]
                     if self.engine == 'fast':
-                        r = band_lanczos_block(mv, cp.stack([self._apply(psi, g, sec, k, s, a) for k, s in ops], axis=1),
-                                               nmax=nmax, check=check, tol=tol, every=every, fused=fused, **band)
+                        def sources():
+                            return [self._apply(psi, g, sec, k, s, a) for k, s in ops]
+                        fallback = None
+                        specialized = fused and not band
+                        if (parity_chains and specialized and exchange is not None
+                                and exchange['gauge'] == -1 and a in (0, 3)):
+                            from .parity import chains, UnbalancedChannels
+                            try:
+                                r = chains(self, sec, exchange['parity'], mv, sources, check, tol, every, nmax)
+                            except UnbalancedChannels:
+                                fallback = 'unbalanced parity channels'
+                                r = None
+                        elif two_blocks and specialized:
+                            from .block2 import run, DirectBandRequired
+                            try:
+                                if staged_block:
+                                    from .paged import paged_block
+                                    q0, q1 = sources()
+                                    r = paged_block(mv, q0, q1, check, tol=tol, every=every, nmax=nmax,
+                                                    pinned=pinned_host, fraction=staged_fraction,
+                                                    host_limit=host_limit)
+                                else:
+                                    r = run(mv, cp.stack(sources(), axis=1), check, every, tol, nmax)
+                            except (DirectBandRequired, ArithmeticError) as error:
+                                fallback = str(error)
+                                r = None
+                        else:
+                            r = None
+                        if r is None:
+                            r = band_lanczos_block(mv, cp.stack(sources(), axis=1), nmax=nmax,
+                                                   check=check, tol=tol, every=every, fused=fused, **band)
+                            if fallback:
+                                r['direct_fallback'] = fallback
                     else:
                         r = band_lanczos(mv, [self._apply(psi, g, sec, k, s, a) for k, s in ops], nmax=nmax,
                                          check=check, tol=tol, every=every)
+                    self.log(f'irrep {a} {part}: {r["steps"]} Lanczos steps, '
+                             f'{time.perf_counter()-t:.1f} s since Lehmann start')
                     del mv
                 if part == 'particle':
                     rp = r
@@ -785,11 +872,14 @@ class Solver:
                                  converged=r['converged'], exhausted=r['exhausted'],
                                  derived=bool(part == 'hole' and sf['used'])))
                 if not info[-1]['derived']:
-                    info[-1].update(cholqr_second=r.get('cholqr_second'), cholqr_one=r.get('cholqr_one'))
+                    info[-1].update(direct_fallback=r.get('direct_fallback'), two_blocks=r.get('two_blocks', False),
+                                    parity_chains=r.get('parity_chains', False), paged=r.get('paged', False),
+                                    staged_bytes=r.get('host_buffer_bytes'), cached_bytes=r.get('cached_bytes'),
+                                    cholqr_second=r.get('cholqr_second'), cholqr_one=r.get('cholqr_one'))
         del psi
         cp.cuda.Device().synchronize()
         self.timing['lehmann'] = time.perf_counter() - t
-        return dict(W=np.concatenate(Ws), Q=np.concatenate(Qs), info=info, blocks=blocks, spin_flip=sf)
+        return dict(W=np.concatenate(Ws), Q=np.concatenate(Qs), info=info, blocks=blocks, spin_flip=sf, axis_exchange=exchange)
 
 
 def lehmann_green(L, zs):

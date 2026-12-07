@@ -38,9 +38,10 @@ Pairing conserves `S` but not particle number, so the solver keeps tensor-produc
 blocks labelled by occupation number and irrep and applies pairing hops between
 neighboring blocks matrix-free.
 
-The production target is `nb` divisible by 4 (an equal number of bath orbitals per
-C2v irrep), validated at 8 and 12 bath orbitals. Smaller unbalanced examples are
-used in the tests. The fast path is double precision throughout.
+Balanced bath sets with `nb` divisible by 4 are the simplest production case, but
+unbalanced bath counts are supported when each bath orbital's C2v label can be
+inferred or is explicitly supplied. End-to-end large-bath validations include 8,
+12 and 13 bath orbitals. The fast path is double precision throughout.
 
 ## What is computed
 
@@ -70,10 +71,11 @@ class:
 1. **Matrix-free Nambu × point-group factorization on GPU.** The Hamiltonian is
    applied from precomputed hop tables in CUDA/CuPy kernels. No sparse or dense
    Hamiltonian matrix of the large Nambu sector is stored.
-2. **Monolithic exact 12-bath superconducting plaquette solves.** A coupled
-   4-cluster + 12-bath problem has about 6.01×10⁸ states in the full `Sz = 0`
-   sector and 150,279,750 states in its C2v `R0` sector. The solver handles that
-   sector and all particle/hole Krylov sectors on one consumer GPU.
+2. **Monolithic exact 12/13-bath superconducting plaquette solves.** Coupled
+   4-cluster + 12/13-bath problems have about 6.01×10⁸/2.33×10⁹ states in the
+   full `Sz = 0` sector and 150,279,750/583,420,860 states in the C2v `R0`
+   sector. The solver handles those sectors and all particle/hole Krylov sectors
+   on one consumer GPU, using host-staged columns when device memory requires it.
 3. **Guarded spin-flip reduction.** When `h↑ = h↓`, `Δ = Δᵀ`, the two-body term
    has the required symmetry, and the measured ground-state asymmetry is small,
    the hole Lehmann Krylov spaces are exact spin-flip images of the particle
@@ -84,7 +86,20 @@ class:
    `XᵀHX`, Lanczos updates can form their own Gram matrices, and redundant
    Cholesky-QR passes are skipped only when the measured Gram matrix is already
    orthogonal at rounding level.
-5. **Permissive licensing and no copied solver code.** The implementation was
+5. **Reduced-storage two-column recurrences.** A specialized real two-column
+   block recurrence retains fewer FP64 Krylov vectors than the conventional
+   block path and falls back to the rank-revealing implementation when its
+   measured orthogonality is insufficient.
+6. **Exact spatial-symmetry reductions.** When the Hamiltonian and projected
+   state pass explicit x/y-exchange and reflection-parity checks, equivalent
+   irreps are derived rather than recomputed and opposite-parity Nambu channels
+   can share one Hamiltonian application.
+7. **Large-bath solver modes.** The fast engine includes a locally optimal
+   preconditioned ground-state solver, a deterministic Slater-determinant start,
+   canonical bath Bogoliubov rotations, a pointwise frequency-grid resolvent,
+   and an optional host-staged block recurrence for columns that do not fit in
+   device memory.
+8. **Permissive licensing and no copied solver code.** The implementation was
    written from the Hamiltonian and published algorithmic ideas. It does not copy
    PyQCM or EDIpack source code and is released under Apache-2.0. A parser for
    PyQCM's text impurity format is included for interoperability, but PyQCM is
@@ -113,27 +128,43 @@ use in the development study, not a controlled benchmark of every implementation
 output representation. It should be read as application-level context rather than a
 universal performance ratio.
 
-The 12-bath time is after the fused-kernel and spin-flip improvements. Before
-those improvements the same problem took 379.8 s (119.6 s ground state, 259.7 s
-Lehmann form). The spin-flip reduction halves the number of hole Krylov runs when
-its guard accepts; in the measured run the Lehmann step count fell from 1060 to
-530 band steps.
+The 182.6 s twelve-bath entry above is the historical application measurement after
+the first fused-kernel and spin-flip improvements; before those improvements the
+same problem took 379.8 s. A later fixed-bath end-to-end spectrum study measured
+the larger-bath performance work separately on the same RTX 4060 Ti:
 
-Memory scaling is the hard limit. At 16 bath orbitals the C2v-reduced ground
-sector is about 3.45×10¹⁰ states, or roughly 257 GiB for one double-precision
-vector before Krylov and block-Lanczos workspace. Exact monolithic ED at that
-size is outside this package's single-GPU design.
+| Coupled bath orbitals | C2v `R0, Sz=0` dimension | Before | After | Speedup | Numerical check |
+|---|---:|---:|---:|---:|---|
+| 12 | 150,279,750 | 149.23 s | 51.94 s | 2.87× | Registered energy, Matsubara, real-axis and spectral-bin checks passed; this exceeds the study's registered 3× target time by 2.20 s |
+| 13 | 583,420,860 | 27 min 37 s | 12 min 10 s | 2.27× | Full matrix agreed with an independent pointwise frequency-grid calculation to 2.01×10⁻¹²/t; both antinodal peak bins stayed at −0.60t |
+
+The optimized path combines the preconditioned ground solver, canonical bath
+rotation, reduced-storage two-column recurrence, packed opposite-parity chains,
+exact axis exchange, fused FP64 reductions and, when needed, host-staged columns.
+H100 performance has not been measured; do not extrapolate these consumer-GPU
+measurements as a hardware benchmark.
+
+Memory scaling is the hard limit. The C2v-reduced sector dimensions are about
+1.50×10⁸ states at 12 baths, 5.83×10⁸ at 13 baths, 2.27×10⁹ at 14 baths and
+3.45×10¹⁰ at 16 baths. One FP64 vector therefore costs roughly 1.1, 4.3, 16.9
+and 257 GiB respectively, before the several vectors required by ground-state
+Lanczos or block Lehmann recurrences. Host staging can move selected block-Lanczos
+columns through CPU memory, but it does not remove the minimum device-resident
+Hamiltonian-application workspace. Exact monolithic ED at 16 baths is outside
+this package's single-GPU design.
 
 ## Correctness checks included here
 
 The test suite is intentionally independent of application data:
 
 - `U = 0` compared with the exact quadratic Nambu solution;
-- a small interacting problem compared with an independent dense Jordan–Wigner
+- small interacting problems compared with an independent dense Jordan–Wigner
   implementation that shares no solver code;
 - the sparse, reference matrix-free, and fast table-driven engines;
-- the guarded spin-flip Lehmann path compared with explicitly computing both
-  particle and hole Krylov spaces;
+- the guarded spin-flip and axis-exchange Lehmann paths compared with explicitly
+  computing every particle/hole and irrep block;
+- packed opposite-parity chains, the pointwise frequency-grid solver, the
+  preconditioned ground solver, canonical bath rotation, and forced host staging;
 - NPZ round-trip and command-line execution.
 
 Run them with:
@@ -212,9 +243,40 @@ L = solver.lehmann(check_freqs=(0.05, 0.2, 1.0), real_grid=omega,
                    eta=0.001, tol=1e-6, nmax=5000)
 ```
 
+Large-bath modes are opt-in where they change the algorithm or memory layout:
+
+```python
+from gpu_ed import fixed_grid, rotate_bath
+
+# Canonical bath rotation. Add `offset` back to eigenvalues of the rotated problem.
+rotated_imp, offset = rotate_bath(imp)
+solver = Solver(rotated_imp, engine='fast')
+ground = solver.ground_state(0, 0, preconditioned=True)
+
+# Host-stage the specialized two-column recurrence. fraction=0 forces the staged
+# column through host memory; omit it to size the device prefix automatically.
+L = solver.lehmann((0.05, 0.2, 1.0), staged_block=True, staged_fraction=0.0)
+
+# Pointwise full-Nambu resolvents on an upper-half-plane frequency mesh, without
+# constructing one common pole set.
+zs = 1j * np.array([0.05, 0.2, 1.0])
+G, grid_info = fixed_grid(imp, zs, packed=True, rotate=True)
+```
+
+The command-line solver exposes the same modes with `--preconditioned`,
+`--slater-start`, `--bath-rotation`, `--staged-block`, `--staged-fraction` and
+`--max-host-gib`; symmetry reductions can be disabled with `--no-spin-flip`,
+`--no-axis-exchange`, `--no-parity-chains` and `--no-two-blocks` for validation.
+The preconditioned mode computes one ground eigenpair and therefore reports no
+second Ritz estimate. Bath rotation only rotates bath doublets whose normal and
+anomalous cluster couplings are proportional; other doublets are left unchanged.
+Host staging requires CPU memory for two copies of the staged tail and can become
+host–GPU transfer bound.
+
 The command-line solver writes `solution.npz` containing `E0`, `E1`, `residual`,
-`iterations`, `converged`, JSON-encoded `info`, `timing` and `spin_flip` records,
-and per-irrep arrays `W0..W3` and `q0..q3`.
+`iterations`, `converged`, JSON-encoded `info`, `timing`, `axis_exchange` and
+`spin_flip` records, and per-irrep arrays `W0..W3` and `q0..q3`. If bath rotation
+was requested, reported energies include the rotation constant.
 
 ### NPZ input format
 
