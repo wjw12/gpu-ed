@@ -1,18 +1,68 @@
 # gpu-ed
 
-`gpu-ed` is a GPU exact-diagonalisation (ED) impurity solver for zero-temperature,
-real singlet-Nambu problems on a 2×2 plaquette. It computes the interacting ground
-state and the matrix-valued Nambu cluster Green function in Lehmann form without
-storing the impurity Hamiltonian matrix.
+`gpu-ed` is an exact-diagonalisation impurity solver for superconducting 2×2 plaquette
+problems in cluster dynamical mean-field theory (CDMFT). It runs on NVIDIA GPUs and
+gives two outputs:
+- the exact interacting ground state;
+- the full 8×8 Nambu cluster Green function, normal and anomalous, as a Lehmann pole
+  expansion.
 
-The intended use is as the impurity solver inside cluster dynamical mean-field
-theory (CDMFT) or a related embedding calculation. This repository deliberately
-contains only the impurity solver: no lattice self-consistency driver, bath-fit
-driver, periodization code, application data, or experiment-specific workflow.
+Exact-diagonalisation studies of the superconducting plaquette have used 8 bath
+orbitals, a limit set by computing resources ([references](docs/references.md)).
+`gpu-ed` solves the same problem exactly with 12, 13 and 14 bath orbitals on one GPU.
+That makes the bath-size error something you can measure rather than assume.
 
-## Problem class
+## Headline results
 
-The site-basis Hamiltonian is
+Full solves (ground state plus every Green-function block, converged to 10⁻¹²) of the
+analytic test plaquette in [`examples/prescribed_plaquette.py`](examples/prescribed_plaquette.py)
+(U = 8t, t′ = −0.3t, d-wave pairing in the bath):
+
+| Bath orbitals | States (C2v sector, Sz = 0) | GPU | Full solve | GPU memory (CuPy pool) |
+|---:|---:|---|---:|---:|
+| 12 | 150,279,750 | H100 80GB | **8.4 s** | 9.6 GiB |
+| 12 | 150,279,750 | L4 24GB | 62 s | 9.6 GiB |
+| 13 | 583,420,860 | H100 80GB | **70 s** | 37.5 GiB |
+| 14 | 2,268,821,720 | B200 180GB | **5 min 35 s** | 98 GiB |
+
+The 12-bath times are warm medians with `--bath-rotation --preconditioned`. The 13- and
+14-bath times are single cold runs of the default solver.
+
+- **Accuracy.**
+  - Energies agree across GPU types and solver modes to 1.4×10⁻¹⁴ t.
+  - Green functions agree to 1.9×10⁻¹¹/t.
+  - At 13 and 14 baths, an independent pointwise-frequency algorithm reproduces the
+    Lehmann Green function to 2.3×10⁻¹²/t and 4.1×10⁻¹²/t.
+- **Cost.** One 12-bath solve costs about one cent of cloud GPU time. One 14-bath
+  solve costs about $0.60.
+
+[BENCHMARK.md](BENCHMARK.md) gives the method, per-phase timings, cold starts,
+memory, accuracy, cost and how to reproduce. A controlled CPU baseline is to be added.
+
+## Why bath size matters
+
+[`examples/bath_convergence.py`](examples/bath_convergence.py) takes one fixed, analytic
+d-wave hybridisation and discretises it into 8, 10, 12 and 14 bath orbitals. Each larger
+bath is a strictly better quadrature of the same function, at U = 8t.
+
+![Spectra, anomalous Green function and static observables for 8 to 14 bath orbitals](docs/bath_convergence.png)
+
+- **8 baths gets the antinodal spectrum wrong.**
+  - The lowest (π,0) excitation is at 0.265 t with 8 baths. It moves to 0.148 t with
+    12 baths and stays at 0.139–0.148 t with 14.
+  - The 8-bath (π,0) spectral function differs from the 14-bath one by up to 0.34/t;
+    the 12-bath one differs by 0.04/t.
+- **The d-wave pair amplitude is already close at 8 baths:** 0.0249, against
+  0.0250–0.0263 for every larger bath.
+- **How the bath is discretised matters as much as how big it is.** Putting a bath level
+  exactly at zero energy cuts the pair amplitude by about a factor of eight. This held in
+  all four such baths tried, with 10 to 13 orbitals.
+
+This is one synthetic hybridisation, not a self-consistent CDMFT bath, so it is not a
+verdict on published 8-bath results. It shows the check that 12–14 baths now make
+possible. Details and all numbers are in [docs/bath_convergence.md](docs/bath_convergence.md).
+
+## Hamiltonian
 
 ```text
 H = Σpq h↑pq c†p↑ cq↑ + Σpq h↓pq c†p↓ cq↓
@@ -20,176 +70,51 @@ H = Σpq h↑pq c†p↑ cq↑ + Σpq h↓pq c†p↓ cq↓
   + Σi Ui ni↑ ni↓ ,
 ```
 
-where orbitals `0..3` are the four cluster sites, orbitals `4..` are bath
-orbitals, all one-body matrices are real, and the interaction is the on-site
-Hubbard interaction on the four cluster sites.
-
-The implementation exploits the plaquette's C2v point group. After rotation of
-the four cluster sites to C2v molecular orbitals, every orbital carries a label
-in `Z2 × Z2`; a Fock state transforms as the XOR of its occupied labels. The
-solver uses sectors labelled by
-
-```text
-S = nup - ndn,
-R = point-group irrep XOR label.
-```
-
-Pairing conserves `S` but not particle number, so the solver keeps tensor-product
-blocks labelled by occupation number and irrep and applies pairing hops between
-neighboring blocks matrix-free.
-
-Balanced bath sets with `nb` divisible by 4 are the simplest production case, but
-unbalanced bath counts are supported when each bath orbital's C2v label can be
-inferred or is explicitly supplied. End-to-end large-bath validations include 8,
-12 and 13 bath orbitals. The fast path is double precision throughout.
+Orbitals `0..3` are the four plaquette sites and orbitals `4..` are bath orbitals.
+All one-body matrices are real, and the Hubbard interaction acts on the four cluster
+sites. Pairing does not conserve particle number, so the solver works in sectors of
+fixed `S = n↑ − n↓` and fixed C2v point-group irrep.
 
 ## What is computed
 
-- the lowest state in a selected `(S, R)` sector by Lanczos;
-- the 2×2 Nambu cluster Green function for each of the four plaquette irreps;
-- a Lehmann representation
+- The ground state in a chosen `(S, R)` sector, with its residual and the next Ritz
+  value.
+- The Nambu cluster Green function for each of the four plaquette irreps, in Lehmann
+  form:
 
-```text
-G(z)[I,J] = Σk Q[k,I] Q[k,J] / (z - W[k])
-```
+  ```text
+  G(z)[I,J] = Σk Q[k,I] Q[k,J] / (z − W[k])
+  ```
 
-in the site ordering `[cluster up, cluster down-hole]`;
-- convergence metadata for every particle/hole and irrep block.
+  The site ordering is `[cluster up, cluster down-hole]`.
+- Convergence records for every particle/hole and irrep block.
 
-The Green function is constructed with a two-vector block band Lanczos method.
-Residues are represented as outer products rather than as independently truncated
-scalar continued fractions. For a converged calculation this keeps the matrix
-residue structure explicit and avoids the sign/causality artifacts that can appear
-in separately truncated scalar continued fractions.
+The Green function comes from block Lanczos, so the matrix residues are exact outer
+products. This avoids the causality artifacts of separately truncated scalar
+continued fractions. A pointwise frequency-grid resolvent (`fixed_grid`) is available
+as an independent method and needs less memory.
 
-## Main implementation contribution
+## Validation
 
-This package combines several techniques that, to the authors' knowledge, have not
-previously been available together in an open ED impurity solver for this problem
-class:
+The test suite (`pytest -q`, needs a CUDA GPU) compares the solver with:
+- the exact quadratic Nambu solution at `U = 0`;
+- an independent dense Jordan–Wigner implementation that shares no solver code;
+- the reference and sparse engines, and every solver mode with its symmetry reduction
+  turned off.
 
-1. **Matrix-free Nambu × point-group factorization on GPU.** The Hamiltonian is
-   applied from precomputed hop tables in CUDA/CuPy kernels. No sparse or dense
-   Hamiltonian matrix of the large Nambu sector is stored.
-2. **Monolithic exact 12/13-bath superconducting plaquette solves.** Coupled
-   4-cluster + 12/13-bath problems have about 6.01×10⁸/2.33×10⁹ states in the
-   full `Sz = 0` sector and 150,279,750/583,420,860 states in the C2v `R0`
-   sector. The solver handles those sectors and all particle/hole Krylov sectors
-   on one consumer GPU, using host-staged columns when device memory requires it.
-3. **Guarded spin-flip reduction.** When `h↑ = h↓`, `Δ = Δᵀ`, the two-body term
-   has the required symmetry, and the measured ground-state asymmetry is small,
-   the hole Lehmann Krylov spaces are exact spin-flip images of the particle
-   spaces. The hole half is then derived analytically rather than recomputed.
-   The guard is explicit: if the Hamiltonian or state fails the test, both parts
-   are computed.
-4. **Fused block-Lanczos GPU passes.** Matrix-vector products can directly form
-   `XᵀHX`, Lanczos updates can form their own Gram matrices, and redundant
-   Cholesky-QR passes are skipped only when the measured Gram matrix is already
-   orthogonal at rounding level.
-5. **Reduced-storage two-column recurrences.** A specialized real two-column
-   block recurrence retains fewer FP64 Krylov vectors than the conventional
-   block path and falls back to the rank-revealing implementation when its
-   measured orthogonality is insufficient.
-6. **Exact spatial-symmetry reductions.** When the Hamiltonian and projected
-   state pass explicit x/y-exchange and reflection-parity checks, equivalent
-   irreps are derived rather than recomputed and opposite-parity Nambu channels
-   can share one Hamiltonian application.
-7. **Large-bath solver modes.** The fast engine includes a locally optimal
-   preconditioned ground-state solver, a deterministic Slater-determinant start,
-   canonical bath Bogoliubov rotations, a pointwise frequency-grid resolvent,
-   and an optional host-staged block recurrence for columns that do not fit in
-   device memory.
-8. **Permissive licensing and no copied solver code.** The implementation was
-   written from the Hamiltonian and published algorithmic ideas. It does not copy
-   PyQCM or EDIpack source code and is released under Apache-2.0. A parser for
-   PyQCM's text impurity format is included for interoperability, but PyQCM is
-   not a dependency.
+Measured agreement:
 
-The contribution is numerical and algorithmic. It is not a new physical
-Hamiltonian, not a new DMFT approximation, and not a proof that bath truncation
-or a particular physical model is correct.
-
-## Measured performance
-
-Measurements below are from the original development runs on one NVIDIA GeForce
-RTX 4060 Ti 16 GB (CuPy 14.2.0, CUDA 13, Python 3.12). That card measured
-231 GB/s streaming bandwidth and 286 double-precision GFLOPS in the development
-microbenchmarks. Times depend on the sparsity/term count of the impurity matrix,
-requested Green-function convergence, GPU clocks, and memory pressure; they are
-measurements, not guaranteed scaling laws.
-
-| Impurity problem | C2v `R0, Sz=0` dimension | GPU result | CPU comparison measured in the same study |
-|---|---:|---:|---|
-| 4 cluster + 8 bath orbitals | 676,732 | 3.8 s total: 0.8 s ground state + 2.6 s Lehmann form | PyQCM 2.31.1 CPU reference: 48.1 s + 303.0 s on 4 threads (about 90× slower in total) |
-| 4 cluster + 12 bath orbitals | 150,279,750 | 182.6 s total: 67.6 s ground state + 114.6 s Lehmann form; 10.8 GiB GPU memory held | PyQCM on-the-fly CPU run did not finish the ground state within its 6 h stop; it used one thread and 4.8 GB RAM when stopped |
-
-The CPU/GPU comparison is for the same impurity problem and comparable Green-function
-use in the development study, not a controlled benchmark of every implementation or
-output representation. It should be read as application-level context rather than a
-universal performance ratio.
-
-The 182.6 s twelve-bath entry above is the historical application measurement after
-the first fused-kernel and spin-flip improvements; before those improvements the
-same problem took 379.8 s. A later fixed-bath end-to-end spectrum study measured
-the larger-bath performance work separately on the same RTX 4060 Ti:
-
-| Coupled bath orbitals | C2v `R0, Sz=0` dimension | Before | After | Speedup | Numerical check |
-|---|---:|---:|---:|---:|---|
-| 12 | 150,279,750 | 149.23 s | 51.94 s | 2.87× | Registered energy, Matsubara, real-axis and spectral-bin checks passed; this exceeds the study's registered 3× target time by 2.20 s |
-| 13 | 583,420,860 | 27 min 37 s | 12 min 10 s | 2.27× | Full matrix agreed with an independent pointwise frequency-grid calculation to 2.01×10⁻¹²/t; both antinodal peak bins stayed at −0.60t |
-
-The optimized path combines the preconditioned ground solver, canonical bath
-rotation, reduced-storage two-column recurrence, packed opposite-parity chains,
-exact axis exchange, fused FP64 reductions and, when needed, host-staged columns.
-H100 performance has not been measured; do not extrapolate these consumer-GPU
-measurements as a hardware benchmark.
-
-Memory scaling is the hard limit. The C2v-reduced sector dimensions are about
-1.50×10⁸ states at 12 baths, 5.83×10⁸ at 13 baths, 2.27×10⁹ at 14 baths and
-3.45×10¹⁰ at 16 baths. One FP64 vector therefore costs roughly 1.1, 4.3, 16.9
-and 257 GiB respectively, before the several vectors required by ground-state
-Lanczos or block Lehmann recurrences. Host staging can move selected block-Lanczos
-columns through CPU memory, but it does not remove the minimum device-resident
-Hamiltonian-application workspace. Exact monolithic ED at 16 baths is outside
-this package's single-GPU design.
-
-## Correctness checks included here
-
-The test suite is intentionally independent of application data:
-
-- `U = 0` compared with the exact quadratic Nambu solution;
-- small interacting problems compared with an independent dense Jordan–Wigner
-  implementation that shares no solver code;
-- the sparse, reference matrix-free, and fast table-driven engines;
-- the guarded spin-flip and axis-exchange Lehmann paths compared with explicitly
-  computing every particle/hole and irrep block;
-- packed opposite-parity chains, the pointwise frequency-grid solver, the
-  preconditioned ground solver, canonical bath rotation, and forced host staging;
-- NPZ round-trip and command-line execution.
-
-Run them with:
-
-```bash
-pytest -q
-```
-
-A CUDA device is required; the GPU tests are skipped if CuPy cannot see one.
-
-### Development validation measurements
-
-In the original validation runs, the Lehmann solver reported:
-
-| Check | Measured error |
+| Check | Error |
 |---|---:|
-| `U = 0`, exact quadratic reference, 8 bath | max Green-function element error 8.51×10⁻¹² |
-| small interacting case vs independent dense code | 8.73×10⁻¹⁰ on Matsubara points; 7.77×10⁻⁹ on an 801-point real-axis grid at η = 0.01 |
-| 8-bath reference impurity vs PyQCM | relative Green-function difference 3.45×10⁻¹¹ with the fast engine |
-| decoupled 12-bath limit | energy error 2.84×10⁻¹⁴; Green-function error 1.73×10⁻¹¹ |
-| fast vs reference matrix-free kernels | matrix-vector agreement at the 10⁻¹⁵ relative level; fused and unfused kernels bit-identical in the development comparisons |
-| spin-flip derivation | about 10⁻¹¹–10⁻¹³ relative Green-function agreement in the tested symmetric problems |
+| `U = 0`, 8 baths, against the exact quadratic solution | 8.5×10⁻¹² (Green-function element) |
+| `U = 0`, 14 baths (2.27×10⁹ states), ground energy | 3.6×10⁻¹⁵ t |
+| Small interacting case, against the independent dense code | 8.7×10⁻¹⁰ (Matsubara), 7.8×10⁻⁹ (real axis, η = 0.01) |
+| 8-bath interacting impurity, against PyQCM | 3.5×10⁻¹¹ relative (Green function) |
+| Decoupled 12-bath limit | 2.8×10⁻¹⁴ (energy), 1.7×10⁻¹¹ (Green function) |
+| Lehmann solver against the pointwise-grid solver, 13 and 14 baths | 2.3×10⁻¹² /t, 4.1×10⁻¹² /t |
 
-These are historical measurements on the development problems. They are not a
-substitute for validating convergence on a new impurity problem.
+Every solve reports its Lanczos residuals and per-block convergence. Check them, and
+check that the convergence frequencies match your use, before relying on a result.
 
 ## Installation
 
@@ -303,24 +228,20 @@ importing PyQCM.
 - `sparse`: explicit sparse Hamiltonian reference path. It is useful only for
   small validation problems; do not use it at production bath sizes.
 
-## Scope and limitations
+## Background
 
-Not currently supported:
+ED impurity solvers go back to Caffarel and Krauth (1994). ED studies of d-wave
+superconductivity on the CDMFT plaquette include Kancharla et al. (2008), Civelli et al.
+(2008–2009) and Foley et al. (2019), all with 8 bath orbitals. Larger baths have been
+reached with truncated methods: configuration interaction, natural orbitals, NORG and DMRG.
+`gpu-ed` keeps the full Hilbert-space sector, so its results are exact for the given bath
+and can serve as a reference for those methods. [docs/references.md](docs/references.md)
+has the full list with DOIs, and compares gpu-ed with open codes (EDIpack, PyQCM, HΦ,
+Quanty, TRIQS).
 
-- finite temperature;
-- complex one-body matrices, Peierls phases, or magnetic-field terms that make
-  the problem complex;
-- triplet pairing or spin-flip terms;
-- interactions beyond on-site Hubbard repulsion on the four cluster sites;
-- cluster shapes other than a real 2×2 C2v plaquette;
-- normal-state fixed-`N` impurity solvers as a separate optimized path;
-- truncated CI/NORG/DMRG approximations for very large baths;
-- DMFT self-consistency, bath fitting, lattice averages, or periodization.
+## Citing
 
-The solver reports Lanczos residuals and per-block convergence metadata. A
-returned Lehmann form should not be treated as converged unless those records
-are inspected and the choice of check frequencies or real-axis grid matches the
-intended use.
+If you use `gpu-ed`, please cite it using [CITATION.cff](CITATION.cff).
 
 ## License
 

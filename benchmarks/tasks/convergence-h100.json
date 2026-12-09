@@ -1,0 +1,11 @@
+[
+ {"name": "nb8", "args": ["--set", "8", "--tag", "nb8-2222"]},
+ {"name": "nb10a", "args": ["--set", "10a", "--tag", "nb10-4222"]},
+ {"name": "nb10b", "args": ["--set", "10b", "--tag", "nb10-2224"]},
+ {"name": "nb12a", "args": ["--set", "12a", "--tag", "nb12-2442"]},
+ {"name": "nb12b", "args": ["--set", "12b", "--tag", "nb12-4224"]},
+ {"name": "nb10-odd", "args": ["--set", "10-odd", "--tag", "nb10-2332"]},
+ {"name": "nb12-odd", "args": ["--set", "12-odd", "--tag", "nb12-3333"]},
+ {"name": "nb13a", "args": ["--set", "13a", "--tag", "nb13-4333"]},
+ {"name": "nb13b", "args": ["--set", "13b", "--tag", "nb13-3334"]}
+]

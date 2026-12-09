@@ -9,7 +9,7 @@ description = "GPU exact-diagonalisation solver for real singlet-Nambu plaquette
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
-authors = [{ name = "gpu-ed contributors" }]
+authors = [{ name = "Jiewen Wang", email = "jiewenw96@gmail.com" }]
 keywords = ["exact-diagonalization", "impurity-solver", "cluster-dmft", "gpu", "cupy"]
 classifiers = [
     "Development Status :: 4 - Beta",

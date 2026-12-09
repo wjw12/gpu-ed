@@ -1,0 +1,109 @@
+[
+ {
+  "name": "b8-optimized",
+  "args": [
+   "--baths",
+   "8",
+   "--mode",
+   "optimized",
+   "--repeat",
+   "3",
+   "--matvec",
+   "--tag",
+   "b8-optimized"
+  ]
+ },
+ {
+  "name": "b12-default-1",
+  "args": [
+   "--baths",
+   "12",
+   "--mode",
+   "default",
+   "--repeat",
+   "2",
+   "--matvec",
+   "--tag",
+   "b12-default-1"
+  ]
+ },
+ {
+  "name": "b12-default-2",
+  "args": [
+   "--baths",
+   "12",
+   "--mode",
+   "default",
+   "--repeat",
+   "2",
+   "--tag",
+   "b12-default-2"
+  ]
+ },
+ {
+  "name": "b12-default-3",
+  "args": [
+   "--baths",
+   "12",
+   "--mode",
+   "default",
+   "--repeat",
+   "2",
+   "--tag",
+   "b12-default-3"
+  ]
+ },
+ {
+  "name": "b12-optimized-1",
+  "args": [
+   "--baths",
+   "12",
+   "--mode",
+   "optimized",
+   "--repeat",
+   "2",
+   "--tag",
+   "b12-optimized-1"
+  ]
+ },
+ {
+  "name": "b12-optimized-2",
+  "args": [
+   "--baths",
+   "12",
+   "--mode",
+   "optimized",
+   "--repeat",
+   "2",
+   "--tag",
+   "b12-optimized-2"
+  ]
+ },
+ {
+  "name": "b12-optimized-3",
+  "args": [
+   "--baths",
+   "12",
+   "--mode",
+   "optimized",
+   "--repeat",
+   "2",
+   "--tag",
+   "b12-optimized-3"
+  ]
+ },
+ {
+  "name": "b13-default-1",
+  "args": [
+   "--baths",
+   "13",
+   "--mode",
+   "default",
+   "--repeat",
+   "1",
+   "--matvec",
+   "--tag",
+   "b13-default-1"
+  ]
+ }
+]

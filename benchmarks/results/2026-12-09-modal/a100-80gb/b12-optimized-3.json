@@ -1,0 +1,409 @@
+{
+  "tag": "b12-optimized-3",
+  "baths": 12,
+  "mode": "optimized",
+  "tol": 1e-12,
+  "freq": [
+    0.05,
+    0.2,
+    1.0,
+    5.0
+  ],
+  "eta": 0.05,
+  "real_grid": [
+    -1.0,
+    0.0,
+    101
+  ],
+  "device": {
+    "name": "NVIDIA A100-SXM4-80GB",
+    "sm_count": 108,
+    "compute_capability": "8.0",
+    "total_bytes": 85123137536,
+    "free_bytes_at_start": 84679786496,
+    "cuda_runtime": 13020,
+    "cuda_driver": 13050,
+    "cupy": "14.2.0",
+    "numpy": "2.5.4",
+    "python": "3.12.10",
+    "smi": {
+      "name": "NVIDIA A100-SXM4-80GB",
+      "memory.total": "81920",
+      "driver_version": "620.70.06",
+      "clocks.sm": "1155",
+      "clocks.max.sm": "1410",
+      "clocks.mem": "1593",
+      "power.limit": "400.00",
+      "temperature.gpu": "36.81"
+    },
+    "smi_end": {
+      "name": "NVIDIA A100-SXM4-80GB",
+      "memory.total": "81920",
+      "driver_version": "620.70.06",
+      "clocks.sm": "1410",
+      "clocks.max.sm": "1410",
+      "clocks.mem": "1593",
+      "power.limit": "400.00",
+      "temperature.gpu": "54.75"
+    }
+  },
+  "gpu_ed_sha256": "deab959de3638204fd0487f4b6052e5659d06b7798d7fb1c1d8ad805260a9954",
+  "git_commit": null,
+  "pool_limit_gib": null,
+  "attempt": 1,
+  "runs": [
+    {
+      "seconds_total": 30.614883540999998,
+      "seconds_setup": 0.12184520799999987,
+      "seconds_ground": 12.578635708999998,
+      "seconds_lehmann": 17.914276232,
+      "dimension": 150279750,
+      "E0": -23.14975840958985,
+      "bath_energy_offset": 0.3493788012563783,
+      "residual": 8.973151545028422e-11,
+      "ground_iterations": 66,
+      "converged": true,
+      "blocks": [
+        {
+          "irrep": 0,
+          "part": "particle",
+          "dim": 141430680,
+          "steps": 160,
+          "poles": 320,
+          "converged": true,
+          "exhausted": false,
+          "derived": false,
+          "direct_fallback": null,
+          "two_blocks": false,
+          "parity_chains": true,
+          "paged": false,
+          "staged_bytes": null,
+          "cached_bytes": null,
+          "cholqr_second": null,
+          "cholqr_one": null
+        },
+        {
+          "irrep": 0,
+          "part": "hole",
+          "dim": 141430680,
+          "steps": 160,
+          "poles": 320,
+          "converged": true,
+          "exhausted": false,
+          "derived": true
+        },
+        {
+          "irrep": 1,
+          "part": "particle",
+          "dim": 141430680,
+          "steps": 150,
+          "poles": 300,
+          "converged": true,
+          "exhausted": false,
+          "derived": false,
+          "direct_fallback": null,
+          "two_blocks": true,
+          "parity_chains": false,
+          "paged": false,
+          "staged_bytes": null,
+          "cached_bytes": null,
+          "cholqr_second": null,
+          "cholqr_one": null
+        },
+        {
+          "irrep": 1,
+          "part": "hole",
+          "dim": 141430680,
+          "steps": 150,
+          "poles": 300,
+          "converged": true,
+          "exhausted": false,
+          "derived": true
+        },
+        {
+          "irrep": 2,
+          "part": "particle",
+          "dim": 141430680,
+          "steps": 150,
+          "poles": 300,
+          "converged": true,
+          "exhausted": false,
+          "derived": true,
+          "direct_fallback": null,
+          "two_blocks": true,
+          "parity_chains": false,
+          "paged": false,
+          "staged_bytes": null,
+          "cached_bytes": null,
+          "cholqr_second": null,
+          "cholqr_one": null,
+          "exchange_from": 1
+        },
+        {
+          "irrep": 2,
+          "part": "hole",
+          "dim": 141430680,
+          "steps": 150,
+          "poles": 300,
+          "converged": true,
+          "exhausted": false,
+          "derived": true,
+          "exchange_from": 1
+        },
+        {
+          "irrep": 3,
+          "part": "particle",
+          "dim": 141430680,
+          "steps": 160,
+          "poles": 320,
+          "converged": true,
+          "exhausted": false,
+          "derived": false,
+          "direct_fallback": null,
+          "two_blocks": false,
+          "parity_chains": true,
+          "paged": false,
+          "staged_bytes": null,
+          "cached_bytes": null,
+          "cholqr_second": null,
+          "cholqr_one": null
+        },
+        {
+          "irrep": 3,
+          "part": "hole",
+          "dim": 141430680,
+          "steps": 160,
+          "poles": 320,
+          "converged": true,
+          "exhausted": false,
+          "derived": true
+        }
+      ],
+      "lehmann_steps": 470,
+      "poles": 2480,
+      "spin_flip_used": true,
+      "zeroth_moment_error": 4.440892098500626e-16,
+      "pool_held_bytes": 10345453056,
+      "log": [
+        "sector S=0 R=0 dim 150279750: E0 -23.499137210846 (next None), 66 iterations, residual 8.97e-11, 12.6 s",
+        "irrep 0 particle: 160 Lanczos steps, 5.3 s since Lehmann start",
+        "irrep 1 particle: 150 Lanczos steps, 13.2 s since Lehmann start",
+        "irrep 3 particle: 160 Lanczos steps, 17.9 s since Lehmann start"
+      ],
+      "hamiltonian_applications": 536,
+      "index": 0,
+      "phase": "cold",
+      "smi": {
+        "samples": 29,
+        "clocks.sm": {
+          "min": 1155.0,
+          "median": 1410.0,
+          "max": 1410.0
+        },
+        "clocks.mem": {
+          "min": 1593.0,
+          "median": 1593.0,
+          "max": 1593.0
+        },
+        "power.draw": {
+          "min": 72.55,
+          "median": 253.33,
+          "max": 296.61
+        },
+        "utilization.gpu": {
+          "min": 0.0,
+          "median": 98.0,
+          "max": 99.0
+        },
+        "memory.used": {
+          "min": 443.0,
+          "median": 8487.0,
+          "max": 10309.0
+        },
+        "temperature.gpu": {
+          "min": 36.81,
+          "median": 46.31,
+          "max": 51.84
+        }
+      }
+    },
+    {
+      "seconds_total": 19.721622814,
+      "seconds_setup": 0.08402645900000039,
+      "seconds_ground": 2.781771851000002,
+      "seconds_lehmann": 16.855692831999995,
+      "dimension": 150279750,
+      "E0": -23.14975840958985,
+      "bath_energy_offset": 0.3493788012563783,
+      "residual": 8.973151545028422e-11,
+      "ground_iterations": 66,
+      "converged": true,
+      "blocks": [
+        {
+          "irrep": 0,
+          "part": "particle",
+          "dim": 141430680,
+          "steps": 160,
+          "poles": 320,
+          "converged": true,
+          "exhausted": false,
+          "derived": false,
+          "direct_fallback": null,
+          "two_blocks": false,
+          "parity_chains": true,
+          "paged": false,
+          "staged_bytes": null,
+          "cached_bytes": null,
+          "cholqr_second": null,
+          "cholqr_one": null
+        },
+        {
+          "irrep": 0,
+          "part": "hole",
+          "dim": 141430680,
+          "steps": 160,
+          "poles": 320,
+          "converged": true,
+          "exhausted": false,
+          "derived": true
+        },
+        {
+          "irrep": 1,
+          "part": "particle",
+          "dim": 141430680,
+          "steps": 150,
+          "poles": 300,
+          "converged": true,
+          "exhausted": false,
+          "derived": false,
+          "direct_fallback": null,
+          "two_blocks": true,
+          "parity_chains": false,
+          "paged": false,
+          "staged_bytes": null,
+          "cached_bytes": null,
+          "cholqr_second": null,
+          "cholqr_one": null
+        },
+        {
+          "irrep": 1,
+          "part": "hole",
+          "dim": 141430680,
+          "steps": 150,
+          "poles": 300,
+          "converged": true,
+          "exhausted": false,
+          "derived": true
+        },
+        {
+          "irrep": 2,
+          "part": "particle",
+          "dim": 141430680,
+          "steps": 150,
+          "poles": 300,
+          "converged": true,
+          "exhausted": false,
+          "derived": true,
+          "direct_fallback": null,
+          "two_blocks": true,
+          "parity_chains": false,
+          "paged": false,
+          "staged_bytes": null,
+          "cached_bytes": null,
+          "cholqr_second": null,
+          "cholqr_one": null,
+          "exchange_from": 1
+        },
+        {
+          "irrep": 2,
+          "part": "hole",
+          "dim": 141430680,
+          "steps": 150,
+          "poles": 300,
+          "converged": true,
+          "exhausted": false,
+          "derived": true,
+          "exchange_from": 1
+        },
+        {
+          "irrep": 3,
+          "part": "particle",
+          "dim": 141430680,
+          "steps": 160,
+          "poles": 320,
+          "converged": true,
+          "exhausted": false,
+          "derived": false,
+          "direct_fallback": null,
+          "two_blocks": false,
+          "parity_chains": true,
+          "paged": false,
+          "staged_bytes": null,
+          "cached_bytes": null,
+          "cholqr_second": null,
+          "cholqr_one": null
+        },
+        {
+          "irrep": 3,
+          "part": "hole",
+          "dim": 141430680,
+          "steps": 160,
+          "poles": 320,
+          "converged": true,
+          "exhausted": false,
+          "derived": true
+        }
+      ],
+      "lehmann_steps": 470,
+      "poles": 2480,
+      "spin_flip_used": true,
+      "zeroth_moment_error": 4.440892098500626e-16,
+      "pool_held_bytes": 10345453056,
+      "log": [
+        "sector S=0 R=0 dim 150279750: E0 -23.499137210846 (next None), 66 iterations, residual 8.97e-11, 2.8 s",
+        "irrep 0 particle: 160 Lanczos steps, 4.8 s since Lehmann start",
+        "irrep 1 particle: 150 Lanczos steps, 12.1 s since Lehmann start",
+        "irrep 3 particle: 160 Lanczos steps, 16.9 s since Lehmann start"
+      ],
+      "hamiltonian_applications": 536,
+      "index": 1,
+      "phase": "warm",
+      "smi": {
+        "samples": 19,
+        "clocks.sm": {
+          "min": 1410.0,
+          "median": 1410.0,
+          "max": 1410.0
+        },
+        "clocks.mem": {
+          "min": 1593.0,
+          "median": 1593.0,
+          "max": 1593.0
+        },
+        "power.draw": {
+          "min": 199.33,
+          "median": 274.27,
+          "max": 291.84
+        },
+        "utilization.gpu": {
+          "min": 98.0,
+          "median": 99.0,
+          "max": 99.0
+        },
+        "memory.used": {
+          "min": 3891.0,
+          "median": 10309.0,
+          "max": 10309.0
+        },
+        "temperature.gpu": {
+          "min": 48.19,
+          "median": 52.75,
+          "max": 54.62
+        }
+      },
+      "repeat_max_green_diff": 0.0
+    }
+  ],
+  "started_unix": 1796786454.7133536,
+  "finished_unix": 1796786505.4442458
+}

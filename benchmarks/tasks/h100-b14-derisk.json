@@ -1,0 +1,42 @@
+[
+ {
+  "name": "u0-b8-ground",
+  "args": [
+   "--baths",
+   "8",
+   "--mode",
+   "ground",
+   "--U",
+   "0",
+   "--tag",
+   "u0-b8-ground"
+  ]
+ },
+ {
+  "name": "u0-b14-ground",
+  "args": [
+   "--baths",
+   "14",
+   "--mode",
+   "ground",
+   "--U",
+   "0",
+   "--matvec",
+   "--tag",
+   "u0-b14-ground"
+  ]
+ },
+ {
+  "name": "b14-grid",
+  "args": [
+   "--baths",
+   "14",
+   "--mode",
+   "grid",
+   "--nmax",
+   "1200",
+   "--tag",
+   "b14-grid"
+  ]
+ }
+]

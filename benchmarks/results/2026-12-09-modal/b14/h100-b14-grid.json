@@ -1,0 +1,157 @@
+{
+  "tag": "b14-grid",
+  "baths": 14,
+  "mode": "grid",
+  "U": 8.0,
+  "nmax": 1200,
+  "tol": 1e-12,
+  "freq": [
+    0.05,
+    0.2,
+    1.0,
+    5.0
+  ],
+  "eta": 0.05,
+  "real_grid": [
+    -1.0,
+    0.0,
+    101
+  ],
+  "device": {
+    "name": "NVIDIA H100 80GB HBM3",
+    "sm_count": 132,
+    "compute_capability": "9.0",
+    "total_bytes": 85031190528,
+    "free_bytes_at_start": 84478722048,
+    "cuda_runtime": 13020,
+    "cuda_driver": 13050,
+    "cupy": "14.2.0",
+    "numpy": "2.5.4",
+    "python": "3.12.10",
+    "smi": {
+      "name": "NVIDIA H100 80GB HBM3",
+      "memory.total": "81559",
+      "driver_version": "620.70.06",
+      "clocks.sm": "1980",
+      "clocks.max.sm": "1980",
+      "clocks.mem": "2619",
+      "power.limit": "700.00",
+      "temperature.gpu": "33.91"
+    },
+    "smi_end": {
+      "name": "NVIDIA H100 80GB HBM3",
+      "memory.total": "81559",
+      "driver_version": "620.70.06",
+      "clocks.sm": "1980",
+      "clocks.max.sm": "1980",
+      "clocks.mem": "2619",
+      "power.limit": "700.00",
+      "temperature.gpu": "71.75"
+    }
+  },
+  "gpu_ed_sha256": "deab959de3638204fd0487f4b6052e5659d06b7798d7fb1c1d8ad805260a9954",
+  "git_commit": null,
+  "pool_limit_gib": null,
+  "attempt": 1,
+  "runs": [
+    {
+      "seconds_total": 614.469866689,
+      "converged": true,
+      "pool_held_bytes": 52689617920,
+      "info": {
+        "energy": -23.392707198888523,
+        "residual": 5.304045396219249e-11,
+        "dimension": 2268821720,
+        "iterations": 150,
+        "blocks": [
+          {
+            "irrep": 0,
+            "hole": 0,
+            "source": "parity pair",
+            "steps": 240,
+            "converged": true
+          },
+          {
+            "irrep": 1,
+            "hole": 0,
+            "source": 0,
+            "steps": 470,
+            "converged": true,
+            "norm2": 0.4915272967049295
+          },
+          {
+            "irrep": 1,
+            "hole": 0,
+            "source": 1,
+            "steps": 470,
+            "converged": true,
+            "norm2": 0.5084727032950725
+          },
+          {
+            "irrep": 1,
+            "hole": 0,
+            "source": "polarized",
+            "steps": 450,
+            "converged": true,
+            "norm2": 0.8735420723179289
+          },
+          {
+            "irrep": 3,
+            "hole": 0,
+            "source": "parity pair",
+            "steps": 250,
+            "converged": true
+          }
+        ],
+        "spin_used": true,
+        "exchange": {
+          "gauge": -1,
+          "parity": 1,
+          "asymmetry": 1.7051318294530437e-11,
+          "residual": 2.767291587425462e-11
+        },
+        "polarization": 1,
+        "packed": true,
+        "rotate": true
+      },
+      "E0": -23.392707198888523,
+      "index": 0,
+      "phase": "cold",
+      "smi": {
+        "samples": 591,
+        "clocks.sm": {
+          "min": 1455.0,
+          "median": 1950.0,
+          "max": 1980.0
+        },
+        "clocks.mem": {
+          "min": 2619.0,
+          "median": 2619.0,
+          "max": 2619.0
+        },
+        "power.draw": {
+          "min": 120.45,
+          "median": 697.02,
+          "max": 700.98
+        },
+        "utilization.gpu": {
+          "min": 0.0,
+          "median": 100.0,
+          "max": 100.0
+        },
+        "memory.used": {
+          "min": 601.0,
+          "median": 50761.0,
+          "max": 52569.0
+        },
+        "temperature.gpu": {
+          "min": 34.44,
+          "median": 71.5,
+          "max": 73.44
+        }
+      }
+    }
+  ],
+  "started_unix": 1796788065.7294233,
+  "finished_unix": 1796788680.580896
+}

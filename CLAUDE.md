@@ -24,7 +24,10 @@ Later changes in the source repository are not automatically included. For a fut
 
 - `src/gpu_ed/`: numerical solver package. `solver.py` contains Lanczos and Lehmann logic; `fast.py` and `kernels.py` contain CUDA/CuPy matrix-free engines; `block2.py` and `paged.py` contain device-resident and host-staged two-column recurrences; `parity.py` and `exchange.py` contain exact symmetry reductions; `preconditioned.py` and `slater.py` contain large-bath ground-state methods; `grid.py` contains the pointwise resolvent; `rotation.py` contains canonical bath rotations; `basis.py` contains C2v/sector indexing; `impurity.py` contains the input model; `io.py` and `cli.py` provide NPZ and command-line interfaces.
 - `tests/`: standalone validation against exact quadratic limits and an independent dense Jordan–Wigner reference.
-- `examples/`: synthetic, non-physical input generation for smoke tests and demonstrations.
+- `examples/`: synthetic, non-physical input generation for smoke tests and demonstrations; `prescribed_plaquette.py` is the analytic fixed-bath benchmark Hamiltonian (8/12/13/14 baths).
+- `benchmarks/`: `bench.py` (timed full solve + cross-device outputs), `report.py` (tables), `tasks/` (Modal fan-out files) and dated `results/` (JSON records only).
+- `tools/modal/`: optional Modal cloud-GPU runner (`mrun`), adapted from the source repository's generic `modal_template`; jobs `gpu-ed`, `bench`, `pytest`, `convergence`. Not a package dependency.
+- `docs/`: bath-size convergence write-up and figure (`examples/bath_convergence.py`), and the background/references list.
 - `README.md`: user-facing scope, usage, measured performance, validation summary, and limitations.
 - `pyproject.toml`: packaging and optional CUDA-specific CuPy dependencies.
 
