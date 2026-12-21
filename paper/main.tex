@@ -1,180 +1,323 @@
 \documentclass[11pt,a4paper]{article}
-
-\usepackage[margin=1in]{geometry}
-\usepackage{amsmath,amssymb,amsfonts}
-\usepackage{booktabs}
-\usepackage{graphicx}
+\usepackage[hmargin=1in,vmargin=0.88in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx}
 \usepackage[numbers,sort&compress]{natbib}
-\usepackage{xcolor}
-\usepackage{microtype}
-\usepackage{float}
-\usepackage{hyperref}
+\usepackage{xcolor,microtype,float,hyperref}
 
-\hypersetup{
-  colorlinks=true,
-  linkcolor=blue!60!black,
-  citecolor=blue!60!black,
-  urlcolor=blue!60!black
-}
-
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,
+  urlcolor=blue!60!black,pdfauthor={Jiewen Wang},
+  pdftitle={Single-GPU exact diagonalization and bath-size effects in the superconducting Hubbard plaquette}}
 \newcommand{\Nb}{N_b}
-\emergencystretch=2em
-\setlength{\parskip}{4pt plus 1pt minus 1pt}
-\setlength{\belowcaptionskip}{4pt}
-\renewcommand{\arraystretch}{1.12}
+\newcommand{\gap}{\Delta_{\mathrm{DOS}}}
+\newcommand{\pair}{|\psi_d|}
+\newcommand{\pc}{p_c}
+\emergencystretch=1.5em
+\setlength{\parskip}{2pt plus 1pt minus 1pt}
+\setlength{\intextsep}{7pt plus 1pt minus 1pt}
+\makeatletter
+\renewcommand{\section}{\@startsection{section}{1}{0pt}{-14pt plus -2pt minus -2pt}{7pt}{\normalfont\Large\bfseries}}
+\renewcommand{\paragraph}{\@startsection{paragraph}{4}{0pt}{7pt plus 1pt minus 1pt}{-.7em}{\normalfont\normalsize\bfseries}}
+\makeatother
 
-\title{\textbf{Exact diagonalization of the $d$-wave plaquette with up to 14 bath orbitals}}
+\setlength{\belowcaptionskip}{2pt}
+\renewcommand{\arraystretch}{1.13}
+\raggedbottom
 
-\author{
-  Jiewen Wang\thanks{Contact: \href{mailto:jiewen.research@gmail.com}{jiewen.research@gmail.com}} \\
-  \textit{Independent Researcher}
-}
-
-\date{December 19, 2026}
+\title{\textbf{Single-GPU exact diagonalization and bath-size effects in the superconducting Hubbard plaquette}}
+\author{Jiewen Wang\thanks{Contact: \href{mailto:jiewen.research@gmail.com}{jiewen.research@gmail.com}} \\
+  \textit{Independent Researcher}}
+\date{December 20, 2026}
 
 \begin{document}
-
 \maketitle
 
 \begin{abstract}
-Exact-diagonalization studies of $d$-wave superconductivity in plaquette cluster dynamical mean-field theory have typically used eight bath orbitals. We present an open-source GPU solver that retains the full symmetry sector and computes the ground state and Nambu Green function with up to 14 bath orbitals. A 12-bath solve takes 8.4 seconds on an NVIDIA H100 and a 14-bath solve 5.6 minutes on a B200. For a fixed $d$-wave hybridization, doubling the number of antinodal bath levels from two to four per channel lowers the first antinodal electron-addition pole from $0.265t$ to $0.148t$. Discretizations with a zero-energy antinodal level suppress the pair amplitude roughly eightfold.
+We present \texttt{gpu-ed}, an open-source solver for full-sector exact diagonalization of superconducting $2\times2$ plaquettes on a single GPU. Benchmark calculations of the ground state and Nambu Green function take 8.4\,s with 12 bath orbitals on an NVIDIA H100 and 5.6\,min with 14 on a B200. We study the square-lattice Hubbard model ($U=8t$, $t'=-0.3t$) using zero-temperature cellular dynamical mean-field theory. At 3 matched hole dopings, increasing the bath from 8 to 12 orbitals reduces the density-of-states peak spacing by 22--35\% at broadening $\eta=0.05t$ and the equal-time $d$-wave pair amplitude by 6--22\%. At a common Weiss target, reallocating 2 of 14 bath orbitals changes the pair amplitude by less than 3\% but reverses the sign of the contribution from binding energies above $0.5t$.
 \end{abstract}
 
 \section{Introduction}
 
-In cluster dynamical mean-field theory~\cite{Georges1996,Lichtenstein2000,Kotliar2001,Maier2005}, exact diagonalization (ED)~\cite{Caffarel1994,LuHaverkort2017} represents the bath by $\Nb$ discrete orbitals. Studies of $d$-wave superconductivity on the $2\times2$ plaquette~\cite{Capone2006,Kancharla2008,Civelli2008,Civelli2009,Kyung2009,Sakai2016,Foley2019,Kowalski2021,Lima2026} have typically used $\Nb=8$ for computational reasons~\cite{Civelli2009,Foley2019}. Sum rules suggest that more bath orbitals may be needed~\cite{Koch2008}. Approximate solvers reach larger baths through configuration interaction~\cite{Zgid2012,GoMillis2015,MejutoZaera2019}, natural orbitals~\cite{Lu2014,He2014,Wang2026iNORG}, tensor networks~\cite{Garcia2004,Wolf2014,Bauernfeind2017,Paeckel2025} or bath partitioning~\cite{deLagrave2026}.
+In plaquette calculations for the 2D Hubbard model, Kancharla et al.~\cite{Kancharla2008} found that the single-particle gap grew toward half filling while the $d$-wave order parameter passed through a maximum. The gap probes low-energy spectral features, whereas the equal-time pair amplitude sums contributions that can cancel across frequencies~\cite{Sordi2026}. Because these two observables weight low and high energies differently, they can respond quite differently to the number of bath orbitals and to how those orbitals are distributed among cluster momenta.
 
-The obstacle to full-sector ED is memory. Pairing breaks particle-number conservation but preserves $S=N_\uparrow-N_\downarrow$. For $M=4+\Nb$ orbitals, each plaquette irreducible representation in the $S=0$ sector has dimension $D\approx\binom{2M}{M}/4$. From $\Nb=8$ to 14, $D$ grows from $6.8\times10^5$ to $2.3\times10^9$. At $\Nb=14$, a single double-precision vector occupies 16.9\,GiB.
+In cellular dynamical mean-field theory (CDMFT)~\cite{Georges1996,Lichtenstein2000,Kotliar2001,Maier2005}, a bath represents the environment of the interacting cluster. Exact diagonalization (ED) replaces the bath continuum by discrete orbitals~\cite{Caffarel1994,LuHaverkort2017}. Superconducting plaquette studies have typically used 8 bath orbitals~\cite{Capone2006,Kancharla2008,Civelli2008,Civelli2009,Kyung2009,Sakai2016,Foley2019,Kowalski2021}. The bath parametrization and the fitting criterion can both affect the solution~\cite{Koch2008,Senechal2010,Foley2019}.
 
-GPU Lanczos methods have been used for Hubbard clusters~\cite{Siro2012,Siro2016}, while several open-source ED impurity solvers run on CPUs~\cite{Amaricci2022,Crippa2025,Dionne2023}. We present \texttt{gpu-ed}, a single-GPU solver for the superconducting plaquette, and use it to test how the placement of bath levels affects the antinodal spectrum and pairing.
+Configuration interaction~\cite{Zgid2012,GoMillis2015}, natural-orbital truncation~\cite{He2014,Wang2026iNORG}, tensor networks~\cite{Bauernfeind2017} and subbath partitioning~\cite{deLagrave2026} reach larger baths by restricting the many-body space. Full-sector ED retains all states in the chosen symmetry sector without wave-function truncation, providing an exact reference alongside truncated impurity solvers for a given discrete bath.
 
-\clearpage
-\section{Model and method}
+Building on GPU implementations of lattice ED~\cite{Siro2012,Siro2016}, we develop a matrix-free solver for superconducting impurities. The ground-state sector grows from $6.8\times10^5$ states at $\Nb=8$ to $1.5\times10^8$ at 12 and $2.27\times10^9$ at 14. On a single NVIDIA H100 this makes self-consistent 12-bath CDMFT routine, while a single B200 reaches full-sector 14-bath solves. We compare self-consistent 8- and 12-bath solutions at matched cluster density, and use 14 bath orbitals to add a fourth level at both antinodes while retaining 3 levels in each of the other channels.
+
+\section{Full-sector exact diagonalization on a single GPU}
 \label{sec:method}
 
-\paragraph{Hamiltonian and symmetry sectors.} The impurity Hamiltonian is
+The impurity consists of 4 interacting sites and $\Nb$ noninteracting bath orbitals. With $M=4+\Nb$ and real one-body matrices, its Hamiltonian is
 \begin{equation}
-  H = \sum_{pq\sigma} h^{\sigma}_{pq}\, c^\dagger_{p\sigma} c_{q\sigma}
-    + \sum_{pq} \left(\Delta_{pq}\, c^\dagger_{p\uparrow} c^\dagger_{q\downarrow} + \mathrm{h.c.}\right)
-    + U \sum_{i=1}^{4} n_{i\uparrow} n_{i\downarrow},
-  \label{eq:H}
+ H=\sum_{pq\sigma}h^\sigma_{pq}c^\dagger_{p\sigma}c_{q\sigma}
+  +\sum_{pq}\left(\Delta_{pq}c^\dagger_{p\uparrow}c^\dagger_{q\downarrow}
+       +\mathrm{h.c.}\right)+U\sum_{i=1}^4 n_{i\uparrow}n_{i\downarrow}.
+ \label{eq:H}
 \end{equation}
-where $h^\sigma$ and $\Delta$ are real. Orbitals 1--4 are plaquette sites and the remaining $\Nb$ are bath orbitals. We rotate the sites into the four irreducible representations of the mirror group $C_{2v}$, labelled by $K=(0,0),(0,\pi),(\pi,0),(\pi,\pi)$. Each bath orbital couples to one representation. We seek the ground state $\psi_0$ in the sector with $S=0$ and total representation $R=(0,0)$.
+Pairing conserves $S=N_\uparrow-N_\downarrow$ but mixes particle numbers. We rotate the plaquette into the mirror representations $\Gamma=(0,0)$, $X=(\pi,0)$, $Y=(0,\pi)$ and $M_\pi=(\pi,\pi)$ of $C_{2v}$. Each bath orbital couples to a single representation.
 
-Each particle or hole contribution to the $2\times2$ Nambu block $G_K(z)$ lies in a single symmetry sector. The particle pair $(v_1,v_2)=(c^\dagger_{K\uparrow}\psi_0,\,c_{K\downarrow}\psi_0)$ has $S=+1$ and the hole pair $(c_{K\uparrow}\psi_0,\,c^\dagger_{K\downarrow}\psi_0)$ has $S=-1$. Both have $R=K$.
-
-\paragraph{Matrix-free Hamiltonian.} Each GPU thread computes one entry of $Hx$ by summing over connected Fock states, avoiding atomic updates. Tables of hopping targets and fermionic signs for the $2^M$ single-spin configurations occupy only 0.1\,GiB at $\Nb=14$. We run double-precision CUDA kernels through CuPy~\cite{Okuta2017}.
-
-\paragraph{Ground state.} Two-pass Lanczos~\cite{Lanczos1950} without reorthogonalization stores three vectors. The second pass regenerates the basis to construct the Ritz vector. At $\Nb=12$ we also use a locally optimal preconditioned conjugate-gradient (PCG) method~\cite{Knyazev2001} with a Slater determinant as the initial state and a diagonal preconditioner. A real Bogoliubov transformation reduces the number of pairing terms by moving pairing onto the bath orbitals. Together these changes speed up the ground-state calculation by a factor of 3--4 but require seven vectors.
-
-\paragraph{Green function.} For each $K$, we start separate block Lanczos recurrences~\cite{GolubUnderwood1977,MeyerPal1989} from the particle and hole pairs, factoring each initial block as $B_0=Q_0R_0$. Diagonalizing the block-tridiagonal matrix after $n$ steps, $T_n=\sum_k\lambda_k s_k s_k^{\mathsf T}$, gives the Lehmann form
+\paragraph{Indexing the sector.}
+Encode the mirror parities of $\Gamma,X,Y,M_\pi$ by $0,1,2,3$, respectively. For a spin occupation string $u$, let $n$ be its population and $L$ the bitwise XOR of its occupied orbital labels. We sort the $2^M$ strings into classes $a=(n,L)$ of size $C_a$ and tabulate each string's zero-based rank $r$ in increasing integer order within its class. In sector $(S,R)$, an up string $u$ in $a$ pairs with down strings $d$ in $b=(n-S,L\mathbin{\oplus}R)$. The vector index is
 \begin{equation}
-  G_K(z) = \sum_k \frac{q_k\, q_k^{\mathsf T}}{z - \omega_k},
-  \qquad q_k = R_0^{\mathsf T}\, s_k^{(1)},
-  \label{eq:lehmann}
+ i(u,d)=O_a+r(u)C_b+r(d),\qquad O_a=\sum_{a'<a} C_{a'} C_{b(a')},
+ \label{eq:rank}
 \end{equation}
-where $s_k^{(1)}$ holds the first two components of $s_k$, and $\omega_k=\lambda_k-E_0$ for the particle part and $E_0-\lambda_k$ for the hole part, with $E_0$ the ground-state energy. Each residue $q_kq_k^{\mathsf T}$ is positive semidefinite, so $G_K$ is causal at any depth of the recurrence. Separately truncated scalar continued fractions for $v_1$, $v_2$ and $v_1+v_2$~\cite{Dagotto1994,Senechal2015} give each matrix element its own poles and do not guarantee this. The recurrence runs without reorthogonalization until $G_K$ converges on a frequency grid.
+with classes ordered by $n$ then $L$ and empty classes skipped. In the ground sector $(0,\Gamma)$, $b=a$, giving $\sum_a C_a^2$ states.
 
-For $h^\uparrow=h^\downarrow$ and $\Delta=\Delta^{\mathsf T}$, the spin rotation $e^{i\pi S_y}$ maps the hole contribution to the particle contribution at the same $K$. For an $x\leftrightarrow y$ symmetric bath, exchanging the axes and changing the sign of down-spin operators relates $(\pi,0)$ to $(0,\pi)$. At $(0,0)$ and $(\pi,\pi)$ the two starting vectors have opposite parity under this operation and evolve independently.
+\paragraph{Matrix-free action.}
+We tabulate target ranks and signed hopping amplitudes per spin. The interaction table acts on the 8 plaquette occupation bits. Pair creation or annihilation flips a bit in each spin string. Each CUDA thread gathers amplitudes via Eq.~\eqref{eq:rank} and writes one entry of $Hx$, avoiding atomics and storage of $H$. We use double precision and CuPy~\cite{Okuta2017}.
 
-The solver verifies these symmetries on $\psi_0$ before using them. With both symmetries, one two-column and two single-column recurrences suffice in place of eight two-column recurrences. The Green-function stage uses up to six vectors.
+\paragraph{Ground state.}
+We solve for the lowest eigenpair in the full $(0,\Gamma)$ sector. The first Lanczos pass~\cite{Lanczos1950} determines $E_0$ and the Krylov coefficients of $|0\rangle$. The second regenerates the basis without reorthogonalization and reconstructs $|0\rangle$ using 3 full-length vectors.
 
-As a cross-check, we evaluate $G_K(z)$ frequency by frequency using scalar Lanczos quadratures for $G_{11}$, $G_{22}$ and $G_{v_1+v_2}$, with $G_{12}=(G_{v_1+v_2}-G_{11}-G_{22})/2$. This method uses three vectors and shares the ground state and kernels with the block method.
+At $\Nb=12$ we also use Knyazev's locally optimal preconditioned conjugate-gradient (PCG) method~\cite{Knyazev2001}. A Slater determinant mixed with a random vector seeds the iteration. The diagonal preconditioner guides the search. PCG stores 7 vectors. Both solvers check the full residual $\|H|0\rangle-E_0|0\rangle\|$.
 
-\clearpage
-\section{Validation and performance}
+\paragraph{Bath rotation.}
+In the optimized benchmark we combine PCG with an exact basis change. For normal and anomalous couplings $V_j,D_j$ to the same plaquette orbital, we rotate the bath Nambu spinor $(b_{j\uparrow},b^\dagger_{j\downarrow})^{\mathsf T}=B_j\tilde b_j$ with
+\begin{equation}
+ B_j=\frac{1}{v_j}\begin{pmatrix}V_j&-D_j\\ D_j&V_j\end{pmatrix},
+ \qquad v_j=\sqrt{V_j^2+D_j^2},\qquad (V_j,D_j) B_j=(v_j,0).
+ \label{eq:rotation}
+\end{equation}
+Rotating the bath block and restoring the normal-ordering constant preserves the spectrum. At $\Nb=12$ this reduces $\Delta$ from 12 nonzero entries in the mirror basis to 4 on-site terms.
+
+\paragraph{Nambu Green function.}
+For each $K$ we start block Lanczos~\cite{GolubUnderwood1977,MeyerPal1989} from $(c^\dagger_{K\uparrow}|0\rangle,c_{K\downarrow}|0\rangle)$ in $(+1,K)$ and $(c_{K\uparrow}|0\rangle,c^\dagger_{K\downarrow}|0\rangle)$ in $(-1,K)$. Factor each block as $Q_0R_0$. For eigenpairs $(\lambda_j,s_j)$ of the projected block tridiagonal matrix, with $s_j^{(1)}$ the first 2 components, we obtain
+\begin{equation}
+ G_K(z)=\sum_j\frac{q_jq_j^{\mathsf T}}{z-\omega_j},
+ \qquad q_j=R_0^{\mathsf T}s_j^{(1)},\qquad
+ \omega_j=\begin{cases}
+ \lambda_j-E_0 & \text{particle},\\
+ E_0-\lambda_j & \text{hole}.
+ \end{cases}
+ \label{eq:G}
+\end{equation}
+The positive semidefinite residues in Eq.~\eqref{eq:G} ensure matrix causality at any depth. As a 3-vector check we recover $G_{12}$ from scalar resolvents $[g(v_1+v_2)-g(v_1)-g(v_2)]/2$ for the source columns $v_1,v_2$~\cite{Dagotto1994,Senechal2015}. Separate truncations can lose matrix causality.
+
+\section{Performance and validation}
 \label{sec:performance}
 
-The dense Jordan--Wigner calculation provides an independent check of $G$ (Table~\ref{tab:validation}). At $\Nb=14$, the exact $U=0$ energy tests the Hamiltonian kernels at full size. The frequency-by-frequency comparison tests only the Green-function calculation.
+\paragraph{Symmetry reduction.}
+For spin-independent hopping and singlet pairing, a spin rotation by $\pi$ relates the particle and hole blocks. Exchanging $x$ and $y$ and reversing the sign of the down-spin operators maps $X$ to $Y$ in a $d$-wave bath. At $\Gamma$ and $M_\pi$ the source vectors have opposite parity under this operation and evolve independently.
 
+When both symmetry checks on $|0\rangle$ pass, the 8 blocks reduce to a 2-column recurrence at $X$ and scalar recurrences at $\Gamma$ and $M_\pi$, using at most 6 full-length vectors.
+
+\begingroup
+\setlength{\intextsep}{6pt}
+\renewcommand{\arraystretch}{1.05}
 \begin{table}[H]
-  \centering
-  \caption{Maximum discrepancies in Green-function elements $G$ (in $1/t$ unless relative) and ground-state energy $E_0$ (in $t$).}
-  \label{tab:validation}
-  \small
-  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lllr@{}}
-    \toprule
-    Reference & Case & Quantity & Difference \\
-    \midrule
-    Exact noninteracting solution & $U=0$, $\Nb=8$ & $G$ & $8.5\times10^{-12}$ \\
-    Exact noninteracting solution & $U=0$, $\Nb=14$ & $E_0$ & $3.6\times10^{-15}$ \\
-    Dense Jordan--Wigner code & $U\neq0$, small $\Nb$ & $G$, Matsubara axis & $8.7\times10^{-10}$ \\
-    PyQCM~\cite{Dionne2023} & $U\neq0$, $\Nb=8$ & $G$, relative & $3.5\times10^{-11}$ \\
-    Frequency-by-frequency algorithm & $U=8t$, $\Nb=13$ and 14 & $G$ & $4.1\times10^{-12}$ \\
-    \bottomrule
-  \end{tabular*}
+ \centering
+ \caption{Single-GPU timings (s) for the impurity in Appendix~\ref{app:fixed}, with relative tolerance $10^{-12}$ on $G_K$. We report medians of $n$ warm runs for $\Nb=12$ and single cold runs for $\Nb=13,14$.}
+ \label{tab:timing}
+ \small
+ \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrllrrrrr@{}}
+ \toprule
+ $\Nb$ & Sector size & GPU & Solver & $n$ & GiB & Ground state & $G$ & Total \\
+ \midrule
+ 12 & $1.50\times10^8$ & L4   & Lanczos & 3 & 9.6 & 36.6 & 64.0 & 100.7 \\
+    &                  &      & PCG     & 3 & 9.6 & 11.3 & 50.1 & 61.5 \\
+    &                  & A100 PCIe & Lanczos & 2 & 9.6 & 10.8 & 21.0 & 31.9 \\
+    &                  &           & PCG     & 1 & 9.6 & 2.8 & 17.0 & 20.0 \\
+    &                  & A100 SXM4 & Lanczos & 1 & 9.6 & 10.6 & 20.9 & 31.5 \\
+    &                  &           & PCG     & 2 & 9.6 & 2.8 & 16.8 & 19.7 \\
+    &                  & H100 & Lanczos & 3 & 9.6 & 4.4  & 8.9 & 13.3 \\
+    &                  &      & PCG     & 3 & 9.6 & 1.3  & 7.0 & 8.4 \\
+ \addlinespace
+ 13 & $5.83\times10^8$ & A100 SXM4 & Lanczos & 1 & 37.5 & 40.4 & 118.2 & 158.8 \\
+    &                  & H100 & Lanczos & 1 & 37.5 & 18.1 & 51.7 & 70.0 \\
+ \addlinespace
+ 14 & $2.27\times10^9$ & B200 & Lanczos & 1 & 98.0 & 64.9 & 269.5 & 334.8 \\
+ \bottomrule
+ \end{tabular*}
 \end{table}
 
-For the timings in Table~\ref{tab:timing} we set $U=8t$, $\mu=2t$ and next-nearest-neighbour hopping $t'=-0.3t$. The 12-bath benchmark uses three levels per representation (pattern 3333 in Fig.~\ref{fig:convergence}). At $\Nb=13$ we add a level at $0.41t$ in $(0,0)$. At $\Nb=14$ we instead add one at $0.41t$ in each antinodal representation. The relative tolerance on $G_K$ is $10^{-12}$.
+\paragraph{Speed and memory.}
+At $\Nb=12$, PCG with the bath rotation speeds up the ground-state solve by a factor of 3--4 over Lanczos (Table~\ref{tab:timing}). At $\Nb=14$, the 3-vector algorithm halves memory use to 49.1\,GiB. A solve on the benchmark frequency grid takes 614.5\,s on an 80\,GB H100.
+
+\paragraph{Accuracy.}
+Table~\ref{tab:validation} includes an independent dense Jordan--Wigner check. The Lanczos solvers share a ground state, so their comparison tests only $G$.
 
 \begin{table}[H]
-  \centering
-  \caption{Time per impurity solve and memory held by the CuPy pool. For $\Nb=12$ we report the median of three warm runs (the second solve in each process). For $\Nb=13$ and 14 we report one cold run per GPU, including 8--12\,s of kernel compilation.}
-  \label{tab:timing}
-  \small
-  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrllrrr@{}}
-    \toprule
-          &     & Memory &     &        & \multicolumn{3}{c@{}}{Time (s)} \\
-    \cmidrule(l){6-8}
-    $\Nb$ & $D$ & (GiB)  & GPU & Solver & Ground state & Green function & Total \\
-    \midrule
-    12 & $1.50\times10^{8}$ & 9.6 & L4 (24\,GB)    & Lanczos & 36.6 & 64.0  & 100.7 \\
-       &                    &     &                & PCG     & 11.3 & 50.1  & 61.5 \\
-       &                    &     & A100 (80\,GB)  & Lanczos & 10.7 & 21.0  & 31.8 \\
-       &                    &     &                & PCG     & 2.8  & 16.9  & 19.7 \\
-       &                    &     & H100 (80\,GB)  & Lanczos & 4.4  & 8.9   & 13.3 \\
-       &                    &     &                & PCG     & 1.3  & 7.0   & 8.4 \\
-    \addlinespace
-    13 & $5.83\times10^{8}$ & 37.5 & A100 (80\,GB) & Lanczos & 40.4 & 118.2 & 158.8 \\
-       &                    &      & H100 (80\,GB) & Lanczos & 18.1 & 51.7  & 70.0 \\
-    \addlinespace
-    14 & $2.27\times10^{9}$ & 98.0 & B200 (180\,GB) & Lanczos & 64.9 & 269.5 & 334.8 \\
-    \bottomrule
-  \end{tabular*}
+ \centering
+ \caption{Maximum differences in $G$ (units of $1/t$ unless relative) and $E_0$ (units of $t$).}
+ \label{tab:validation}
+ \small
+ \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lllr@{}}
+ \toprule
+ Reference & Case & Quantity & Difference \\
+ \midrule
+ Exact noninteracting solution & $\Nb=8$ & $G$ & $8.5\times10^{-12}$ \\
+ Exact noninteracting solution & $\Nb=14$ & $E_0$ & $3.6\times10^{-15}$ \\
+ Dense Jordan--Wigner & $U=1.5t$, $\Nb=1$ & $G$, Matsubara axis & $8.7\times10^{-10}$ \\
+ PyQCM~\cite{Dionne2023} & $U\ne0$, $\Nb=8$ & $G$, relative & $3.5\times10^{-11}$ \\
+ Sparse CPU solver & $U=8t$, $\Nb=8$ & $G$, imaginary axis & $<9\times10^{-13}$ \\
+ Frequency-by-frequency Lanczos & $U=8t$, $\Nb=13,14$ & $G$ & $4.1\times10^{-12}$ \\
+ \bottomrule
+ \end{tabular*}
 \end{table}
+\endgroup
 
-Across GPUs, solver modes and repeated runs, energies agree to $1.4\times10^{-14}\,t$ and Green functions to $1.9\times10^{-11}/t$. At $\Nb=14$ the Lehmann calculation uses 98\,GiB on the B200. The frequency-by-frequency method uses 49\,GiB and takes 614.5\,s on an 80\,GB H100. At $\Nb=15$ one vector alone occupies 66\,GiB.
+\paragraph{Cost of the Hubbard calculations.}
+We use sparse CPU ED at $\Nb=8$ and 2-pass Lanczos at 12 and 14. Both 12-bath fits together took about 14\,min per doping on an H100 (measured at $\pc=0.12$ and 0.20). The fitted 14-bath spectra required roughly 4,600--4,700 Lanczos steps across 4 blocks (35--40\,min per B200 solve), versus 770 across 3 blocks for the prescribed benchmark.
 
-\clearpage
-\section{Sensitivity to bath discretization}
-\label{sec:bath}
+\section{Self-consistent pairing in the Hubbard model}
+\label{sec:cdmft}
+
+We solve the square-lattice Hubbard model at $T=0$, with nearest-neighbour hopping $t$, diagonal hopping $t'=-0.3t$ and $U=8t$. We follow homogeneous $d_{x^2-y^2}$ singlet solutions without magnetic order or a pair field on the cluster. We adjust $\mu$ to match the cluster hole doping $\pc=1-\langle n\rangle_{\rm cluster}$ at 0.12, 0.16 and 0.20.
+
+\paragraph{Changing the bath.}
+Each channel couples to 2 bath orbitals at $\Nb=8$ and 3 at $\Nb=12$. The $X,Y$ baths share energies and hoppings and have opposite pair fields. At each step we compute the cluster self-energy $\Sigma_c$, average the lattice Green function over the reduced Brillouin zone to obtain $\bar G$ and fit the inverse Weiss field
+\begin{equation}
+ \mathcal G_{0,\mathrm{target}}^{-1}(i\omega_n)=\bar G^{-1}(i\omega_n)+\Sigma_c(i\omega_n).
+ \label{eq:weiss}
+\end{equation}
+We fit 12 or 24 positive Matsubara frequencies below $1.5t$ with equal weights. The corresponding lattice dopings differ between bath sizes by at most 0.0041 and 0.0010, respectively (Table~\ref{tab:points}).
+
+\paragraph{Pairing observables.}
+From the density of states per spin $N(\omega)=-\mathrm{Im}\,\mathrm{Tr}\,\bar G_{ee}(\omega+i\eta)/(4\pi)$ we extract $\gap=(\omega_+-\omega_-)/2$ if the nearest peaks bracketing zero are resolved (Appendix~\ref{app:fits}). This measures a spectral scale even in a nodal state. To resolve the equal-time bond amplitude in frequency~\cite{Sordi2026}, we sum the signed anomalous residues of Eq.~\eqref{eq:G},
+\begin{equation}
+ F_K(\Omega)=\sum_{-\Omega\leq\omega_j<0}q_{j1}q_{j2},\qquad
+ I_d(\Omega)=\tfrac14 [F_Y(\Omega)-F_X(\Omega)] .
+ \label{eq:psi}
+\end{equation}
+We choose the phase so $I_d(\infty)=\pair$. The remaining weight $R_d(\Omega)=\pair-I_d(\Omega)$ is negative when poles at higher binding energies reduce the pair amplitude.
 
 \begin{figure}[H]
-  \centering
-  \includegraphics[width=\textwidth]{figures/convergence.pdf}
-  \caption{Discretizations of a fixed $d$-wave hybridization. The four digits count bath levels in $(0,0),(0,\pi),(\pi,0),(\pi,\pi)$, respectively. \textbf{(a)} $(\pi,0)$ electron spectrum with broadening $0.1t$. \textbf{(b)} Lowest $(\pi,0)$ electron-addition pole with weight $q_{k,1}^2>10^{-3}$. \textbf{(c)} Nearest-neighbour $d$-wave pair amplitude. We offset points at equal $\Nb$ for clarity. The relative tolerance on $G_K$ is $10^{-8}$.}
-  \label{fig:convergence}
+ \centering
+ \includegraphics[width=.97\linewidth]{figures/spectra.pdf}
+ \caption{24-frequency fits. Lattice DOS (top) and antinodal spectrum at $(\pi,0)$ (middle) for $\eta=0.05t$. The cumulative pair weight (bottom) uses unbroadened poles. Dotted lines mark $\omega=0$, $\Omega=0.5t$ and the normalized final sum of 1.}
+ \label{fig:spectra}
 \end{figure}
 
-We use the plaquette of Sec.~\ref{sec:performance} with a fixed, non-self-consistent hybridization. In each channel $K$, Gauss--Legendre quadrature~\cite{deVega2015} on a uniform band $[-\sqrt{3},\sqrt{3}]\,t$ gives levels $\epsilon_j$ and normalized weights $w_j$. The normal and anomalous couplings are
-\[
-  V_j=0.8\sqrt{2w_j}\,t,\qquad
-  D_{Kj}=s_K(0.14+0.06\,\epsilon_j/t)\sqrt{2w_j}\,t,
-  \qquad s_K=\frac{K_y-K_x}{\pi}.
-\]
+\section{Bath size and orbital allocation}
+\label{sec:bath}
 
-With eight bath orbitals (2222), the first $(\pi,0)$ pole lies at $0.265t$. Four extra levels in the antinodal channels (2442) lower it to $0.148t$. Allocating them to the other channels instead (4224) leaves it at $0.252t$. Across all baths without a zero-energy level, the pair amplitude varies by less than 6\%.
+In all 6 matched comparisons, $\gap$ falls by a larger fraction than $\pair$ as $\Nb$ increases from 8 to 12 (Fig.~\ref{fig:pairing}). Adding 4 bath orbitals shifts $\gap$ by $0.026$--$0.038t$. Doubling the number of fit frequencies shifts it by at most $0.006t$. The occupied antinodal peak also moves toward zero (Appendix~\ref{app:fits}).
 
-The third 12-bath pattern (3333) places a level at zero energy in each channel. The pole rises to $0.403t$ and the pair amplitude falls to $0.0032$, about one eighth of its value for 2442 or 4224. These data do not establish which discretization is closer to the continuum limit.
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=.97\linewidth]{figures/pairing.pdf}
+ \caption{Self-consistent results for (a)~the DOS peak half-spacing at $\eta=0.05t$, (b)~the bond amplitude and (c)~the reduction $100(1-O_{12}/O_8)$ in each observable $O$. Lines join the 2 fitting grids at fixed doping.}
+ \label{fig:pairing}
+\end{figure}
 
-\section{Discussion}
+\paragraph{Cancellation across frequencies.}
+At $\pc=0.12$, $\gap$ falls by 22\% on both grids while $\pair$ falls by only 6\%. On the finer grid, $I_d(J)$ at $J=4t^2/U=0.5t$ decreases by 0.00777, offset by a 0.00668 increase in $R_d(J)$ (Fig.~\ref{fig:spectra}). This cancellation persists on the coarser grid. At $\pc=0.16$ and 0.20 the sign of $R_d(J)$ for 12 bath orbitals depends on the fitting grid.
 
-The solver treats the $2\times2$ plaquette at zero temperature with real one-body matrices, singlet pairing and conserved $S$. At 8.4\,s per warm solve on an H100, the 12-bath calculation is practical to repeat. Larger baths provide full-sector benchmarks for assessing the effects of bath discretization and Hilbert-space truncation.
+\paragraph{Channel allocation at $\Nb=14$.}
+We take $\mu$ and the continuous Weiss target from the 12-bath solution at $\pc=0.16$ on the finer grid. We add one level each to $X,Y$ or to $\Gamma,M_\pi$ and refit only those channels, solving each impurity once at fixed $\mu$.
 
-\section*{Acknowledgments}
+\begin{table}[H]
+ \centering
+ \small
+ \caption{Refits of a common Weiss target. Digits count levels in $(\Gamma,X,Y,M_\pi)$ order. The RMS error covers all channels. DOS peaks at $\eta=0.05t$ use the refined grid of Appendix~\ref{app:fixed}.}
+ \label{tab:allocation}
+ \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+ \toprule
+ Levels & $\pc$ & RMS error$/t$ & $\gap/t$ & $I_d(J)$ & $R_d(J)$ & $\pair$ \\
+ \midrule
+ 3333 & 0.15997 & 0.0409 & 0.0921 & 0.01135 & $+0.00550$ & 0.01685 \\
+ 3443 & 0.16129 & 0.0352 & 0.0876 & 0.01875 & $-0.00237$ & 0.01638 \\
+ 4334 & 0.16140 & 0.0249 & 0.0905 & 0.01141 & $+0.00545$ & 0.01686 \\
+ \bottomrule
+ \end{tabular*}
+\end{table}
 
-We thank \href{https://modal.com}{Modal} for sponsoring the NVIDIA GPU time used in this work.
+Refining $\Gamma,M_\pi$ gives the smaller fit error and barely changes $I_d(J)$ (Table~\ref{tab:allocation}). Refining $X,Y$ increases $I_d(J)$ by 65\% relative to 3333. For every cutoff $0.4t\leq\Omega\leq0.6t$, $R_d(\Omega)$ is negative for 3443 and positive for 4334, yet their pair amplitudes differ by less than 3\%.
 
-\section*{AI Assistance Disclosure}
+\section{Conclusion}
 
+Matrix-free exact diagonalization on a single GPU extends full-sector superconducting plaquette calculations to 12-bath CDMFT on an H100 and 14-bath solves ($2.27\times10^9$ states) on a B200. Across all matched dopings in the square-lattice Hubbard model, enlarging the bath from 8 to 12 orbitals reduces the low-energy DOS peak spacing by a substantially larger fraction than the equal-time $d$-wave pair amplitude, because shifts in low-energy pairing weight are partly offset by higher-energy poles. At 14 bath orbitals, refining the antinodal channels $(X,Y)$ rather than $(\Gamma,M_\pi)$ strongly reshapes the frequency-resolved pairing weight $I_d(\Omega)$ and flips the sign of its high-energy tail $R_d(\Omega)$ even when $\pair$ changes by less than 3\%. Prioritizing antinodal bath resolution and benchmarking both spectral and frequency-resolved pairing observables---rather than $\pair$ alone---are therefore essential when interpreting finite-bath ED-CDMFT and validating truncated impurity solvers.
+
+\paragraph{Acknowledgments.}
+We thank Jinzhao Sun for helpful discussions and \href{https://modal.com}{Modal} for providing the GPU resources used in this work.
+
+\paragraph{AI Assistance Disclosure.}
 All of the software, numerical checks, literature review and manuscript drafting were assisted by large language models, including GPT 6.3 Astra, Claude Opus 5.5 and Claude Fable 5.2. All equations, numerical checks, benchmark runs and scientific claims were verified by the author against automated tests and archived raw outputs.
 
-\section*{Code and Data Availability}
+\paragraph{Code and Data Availability.}
+The solver and benchmarks are available under the Apache-2.0 license at \url{https://github.com/wjw12/gpu-ed}.
 
-The source code, tests, benchmark scripts, archived pole and weight data, and the script for Fig.~\ref{fig:convergence} are available at \url{https://github.com/wjw12/gpu-ed} under the Apache-2.0 license.
+\appendix
+\section{Bath fitting and numerical checks}
+\label{app:fits}
 
-\setlength{\bibsep}{4pt plus 1pt minus 1pt}
+\paragraph{Bath parametrization.}
+Write $\tau_i$ for Pauli matrices in the Nambu basis $(c_{K\uparrow},c^\dagger_{K\downarrow})$. For bath energies $\epsilon_j$, hoppings $V_j$ and pair potentials $d_j$, the hybridization in channel $K$ is
+\begin{equation}
+ \Lambda_K(z)=\sum_{j\in K}V_j^2
+ \frac{z\mathbf{1}+\epsilon_j\tau_z-d_j\tau_x}{z^2-\epsilon_j^2-d_j^2}.
+ \label{eq:star}
+\end{equation}
+We set $d_j=0$ at $\Gamma,M_\pi$ and share $(\epsilon_j,V_j,d_j)$ between $X$ and $Y$ with opposite signs of $d_j$. We fit the 14 or 21 parameters by least squares in Eq.~\eqref{eq:weiss} at $\omega_n=(2n+1)\pi/\beta_{\rm fit}$. The $\beta_{\rm fit}t=100$ run starts from the converged $\beta_{\rm fit}t=50$ solution at the same $\Nb,\pc$.
+
+\paragraph{Self-consistency.}
+Damped Anderson iteration mixes the bath parameters and $\mu$. We refine the midpoint mesh in a quadrant of the reduced Brillouin zone from $16^2$ to $32^2$ points. We require a doping error below $5\times10^{-5}$ and a maximum change in the fitted hybridization below $2\times10^{-4}t$. The rms error against the continuous target is $0.066$--$0.097t$ at $\Nb=8$ and $0.031$--$0.048t$ at $\Nb=12$.
+
+\begin{table}[H]
+ \centering
+ \caption{Self-consistent solutions. Each pair of columns gives the 8- and 12-bath values. $N_\omega$ counts fit frequencies. The lattice doping $p_{\rm lat}$ follows from independent integration of $\bar G$ on the imaginary axis. Dashes indicate unresolved peaks.}
+ \label{tab:points}
+ \small
+ \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}crrrrrrrrr@{}}
+ \toprule
+ & & \multicolumn{2}{c}{$p_{\rm lat}$} & \multicolumn{2}{c}{$\pair$} &
+ \multicolumn{2}{c}{$\gap/t$, $\eta/t=0.05$} & \multicolumn{2}{c}{$\gap/t$, $\eta/t=0.10$} \\
+ \cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}\cmidrule(l){9-10}
+ $\pc$ & $N_\omega$ & 8 & 12 & 8 & 12 & 8 & 12 & 8 & 12 \\
+ \midrule
+ 0.12 & 12 & 0.1110 & 0.1097 & 0.01959 & 0.01834 & 0.172 & 0.134 & 0.176 & 0.140 \\
+      & 24 & 0.1109 & 0.1115 & 0.01974 & 0.01865 & 0.176 & 0.138 & 0.176 & 0.144 \\
+ 0.16 & 12 & 0.1489 & 0.1487 & 0.01877 & 0.01642 & 0.120 & 0.088 & 0.126 & 0.092 \\
+      & 24 & 0.1491 & 0.1500 & 0.01905 & 0.01685 & 0.120 & 0.092 & 0.128 & 0.096 \\
+ 0.20 & 12 & 0.1858 & 0.1899 & 0.01629 & 0.01326 & 0.080 & 0.052 & --- & --- \\
+      & 24 & 0.1874 & 0.1883 & 0.01736 & 0.01354 & 0.084 & 0.058 & --- & --- \\
+ \bottomrule
+ \end{tabular*}
+\end{table}
+
+\paragraph{Sectors and resolution.}
+We check $S=0,1$ at $\Gamma,X,M_\pi$ after convergence. Spin symmetry and $X$--$Y$ degeneracy cover the remaining sectors. The smallest energy margin is $0.025t$.
+
+On a $0.004t$ grid over $[-0.8,0.8]t$ the nearest maxima bracketing zero must each have prominence at least 2\% of the maximum DOS. We never substitute a more distant satellite. Refining to $0.001t$ and a $64^2$ momentum mesh reproduces the resolved half-spacings within $0.002t$.
+
+\paragraph{Antinodal check.}
+At $X$ the folded momentum is zero and the bare dispersion is $4t'$. Write $\Sigma_N=\Sigma_{X,11}$ and $S_X=\Sigma_{X,12}$ in the paired state. Linearizing the inverse Nambu Green function gives the energy estimate
+\begin{equation}
+ E_X^{\rm lin}=Z_X\sqrt{[4t'-\mu+\mathrm{Re}\,\Sigma_N(0)]^2+|S_X(0)|^2},
+ \quad Z_X^{-1}=1-\lim_{\nu\to0^+}\frac{\mathrm{Im}\,\Sigma_N(i\nu)}{\nu}.
+\end{equation}
+We evaluate $\Sigma_X$ from unbroadened poles at $\nu/t=10^{-5}$. For $\pc=0.12$ on the finer grid, $|S_X(0)|/t$ falls from 0.825 to 0.789, $Z_X$ from 0.158 to 0.140 and $|4t'-\mu+\mathrm{Re}\,\Sigma_N(0)|/t$ from 0.536 to 0.461. The linearized energy falls from $0.155t$ to $0.128t$, compared with $0.176t$ to $0.140t$ for the broadened removal peak. The estimate neglects curvature and broadening.
+
+\section{Bath allocation and single-GPU benchmarks}
+\label{app:fixed}
+
+\paragraph{Fixed Weiss target.}
+For Table~\ref{tab:allocation} we reconstruct Eq.~\eqref{eq:weiss} at $\mu=1.345t$ and retain the best of multiple random starts per refined channel. The root-mean-square (RMS) error includes all fit frequencies, channels and Nambu entries. The 3443 and 4334 baths have 24 and 25 independent parameters and errors of $0.0114t$ and $0.0317t$ in $X$, respectively. We use each fitted hybridization in the Dyson equation; the next bath updates have maximum magnitudes $\sim 0.02t$ (well above the self-consistency tolerance), and the minimum sector margins exceed $0.034t$.
+
+For the fitted 14-bath spectra we verify $G_K$ to relative tolerance $10^{-10}$ on both the Matsubara and real-frequency ($\eta=0.05t$) axes. All 3 rows of Table~\ref{tab:allocation} are evaluated on a $64^2$ momentum mesh and a $0.0005t$ frequency grid; at $\eta=0.10t$ the half-spacings preserve the same ordering ($0.090$--$0.096t$).
+
+\paragraph{Prescribed benchmark bath.}
+For Table~\ref{tab:timing} we fix $\mu=2t$, $U=8t$ and $t'=-0.3t$ and prescribe a hybridization independently of CDMFT. In each channel $K$ we discretize a uniform band on $[-\sqrt{3},\sqrt{3}]t$ by Gauss--Legendre quadrature~\cite{deVega2015}. For node $\epsilon_j$ with normalized weight $w_j$ the normal and anomalous couplings to the plaquette orbital are
+\begin{equation}
+ V_j=0.8t\sqrt{2w_j},\qquad
+ D_{Kj}=\frac{K_y-K_x}{\pi}(0.14t+0.06\epsilon_j)\sqrt{2w_j}.
+\end{equation}
+The timing runs start from 3333 and add a level at $0.41t$ to $\Gamma$ for $\Nb=13$ or to each antinode for $\Nb=14$. Each added level has $V_j=0.46t$ and the ratio $D_{Kj}/V_j$ above. This prescribed benchmark is distinct from the fitted 3443 bath in Table~\ref{tab:allocation}.
+
+\begin{figure}[H]
+ \centering
+ \includegraphics[width=\linewidth]{figures/convergence.pdf}
+ \caption{Quadrature of the prescribed bath. The digits follow Table~\ref{tab:allocation} ($X$ and $Y$ have equal counts). (a)~Antinodal spectrum at $\eta=0.1t$. (b)~Lowest antinodal addition pole with electron weight above $10^{-3}$. (c)~Nearest-neighbour pair amplitude. Symbols at the same $\Nb$ are offset. The relative tolerance on $G_K$ is $10^{-8}$.}
+ \label{fig:convergence}
+\end{figure}
+
+Starting from 2222, adding 4 levels at the antinodes (2442) lowers the addition pole from $0.265t$ to $0.148t$, compared with $0.252t$ for 4224; adding 2 more levels at $\Gamma$ or $M_\pi$ shifts the pole by at most $0.009t$, explaining the near overlap of 2442 and 4442 in Fig.~\ref{fig:convergence}(a). The zero-energy node of odd-order quadrature is absent from the fitted baths in Table~\ref{tab:allocation}.
+
+\newpage
+\small
+\setlength{\bibsep}{3pt plus 1pt minus 1pt}
 \bibliographystyle{unsrtnat}
 \bibliography{references}
-
 \end{document}
